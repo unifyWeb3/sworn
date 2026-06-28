@@ -1,0 +1,4 @@
+genlayer-py
+python-dotenv
+eth-utils
+pytest
