@@ -12,10 +12,25 @@ fits the band). Bradbury validators are remote nodes — this must be a public H
   the pair, with a per-key file lock so concurrent validator hits don't race the upstream call).
 - `GET /health` → `{"ok": true}`.
 
-Search backend: **DuckDuckGo HTML** (`https://html.duckduckgo.com/html/`) — keyless, so there is
-no API key for the contract (or anyone) to ever see. Results are de-duplicated and sorted by a
-canonicalized URL (stable key), then capped to the top 5; each snippet is capped to 600 chars and
-control-character-stripped.
+Search backend: **DuckDuckGo HTML** (`https://html.duckduckgo.com/html/`) by default — keyless,
+so there is no API key for the contract (or anyone) to ever see. Results are de-duplicated and
+sorted by a canonicalized URL (stable key), then capped to the top 5; each snippet is capped to
+600 chars and control-character-stripped.
+
+DDG is known to silently zero-result requests from cloud-datacenter egress IPs that look
+bot-like, and in practice stayed blocked even with a realistic desktop-browser header set when
+tested live from Render. **Tavily is the recommended backend for cloud-hosted deploys**: sign up
+at [tavily.com](https://tavily.com) for a free-tier key (`tvly-...`), then on Render set env vars
+`SEARCH_BACKEND=tavily` and `TAVILY_API_KEY=tvly-...` and redeploy/restart the service — the key
+lives only in the proxy's environment (sent as an `Authorization: Bearer` header to
+`api.tavily.com`) and the contract/cache format is unchanged either way. `app.py` logs
+`[ddg]`/`[tavily] status=...` (and the response head on a zero-hit parse) to stdout on every
+search if you want to check a host's logs (e.g. Render → Logs tab).
+
+**Note:** a failed/empty search is cached just like a successful one (intentional — every
+validator in a round must see identical evidence, including "evidence was unreachable"), so when
+testing a fix, use a `round` value you haven't sent before; replaying an old `round` replays
+whatever was cached for it the first time, good or bad.
 
 ## Deploy (Render)
 

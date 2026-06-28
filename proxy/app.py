@@ -11,13 +11,22 @@ search and caches the exact response on disk; every later call for the same pair
 cached bytes verbatim. A per-key file lock serializes concurrent first calls so two
 validators racing in can't trigger two different upstream searches for one round.
 
-Search backend: DuckDuckGo HTML (https://html.duckduckgo.com/html/) -- keyless, no
-upstream API key, so there is nothing secret for the contract to ever see.
+Search backend: DuckDuckGo HTML (https://html.duckduckgo.com/html/) by default --
+keyless, no upstream API key, so there is nothing secret for the contract to ever
+see. DDG is known to rate-limit/block requests from cloud-datacenter egress IPs that
+look bot-like; set SEARCH_BACKEND=tavily + TAVILY_API_KEY (a free-tier key, held only
+as a server env var) to switch backends without touching the contract.
+
+NOTE ON CACHING + DEBUGGING: a failed/empty upstream search is cached just like a
+successful one (see get_or_create) -- this is intentional, not a bug: every validator
+resolving the same (query, round) must see the same evidence, including "evidence was
+unreachable". It does mean that re-querying a (query, round) you already hit while
+something was broken will keep replaying the broken result; use a fresh `round` value
+when testing a fix.
 """
 import hashlib
 import json
 import os
-import re
 import tempfile
 import time
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
@@ -30,9 +39,24 @@ from flask import Flask, jsonify, request
 CACHE_DIR = os.environ.get("CACHE_DIR", "/data/cache")
 TOP_K = 5
 SNIPPET_CAP = 600
-UPSTREAM = "https://html.duckduckgo.com/html/"
 UPSTREAM_TIMEOUT = 15
-UPSTREAM_UA = "Mozilla/5.0 (compatible; SwornSearchProxy/1.0)"
+
+SEARCH_BACKEND = os.environ.get("SEARCH_BACKEND", "duckduckgo").strip().lower()
+TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "").strip()
+
+DDG_UPSTREAM = "https://html.duckduckgo.com/html/"
+# A bot-looking UA (e.g. "SwornSearchProxy/1.0") gets silently zero-result'd by DDG
+# from datacenter IP ranges. A real desktop-browser header set avoids that.
+DDG_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.5",
+    "Referer": "https://duckduckgo.com/",
+    "Content-Type": "application/x-www-form-urlencoded",
+}
+
+TAVILY_UPSTREAM = "https://api.tavily.com/search"
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 app = Flask(__name__)
@@ -61,13 +85,11 @@ def _cache_paths(key: str):
     return os.path.join(CACHE_DIR, key + ".json"), os.path.join(CACHE_DIR, key + ".lock")
 
 
-def _search_upstream(query: str) -> list[dict]:
-    resp = requests.post(
-        UPSTREAM,
-        data={"q": query},
-        headers={"User-Agent": UPSTREAM_UA},
-        timeout=UPSTREAM_TIMEOUT,
-    )
+def _search_duckduckgo(query: str) -> list[dict]:
+    resp = requests.post(DDG_UPSTREAM, data={"q": query}, headers=DDG_HEADERS,
+                          timeout=UPSTREAM_TIMEOUT)
+    print(f"[ddg] status={resp.status_code} bytes={len(resp.text)} query={query!r}",
+          flush=True)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
     hits = []
@@ -78,14 +100,41 @@ def _search_upstream(query: str) -> list[dict]:
         snippet_el = result.select_one(".result__snippet")
         snippet = snippet_el.get_text(" ", strip=True) if snippet_el else ""
         hits.append({"url": a["href"], "text": snippet})
+    if not hits:
+        print(f"[ddg] zero hits parsed; body_head={resp.text[:300]!r}", flush=True)
     return hits
 
 
-def _build_response(query: str) -> dict:
+def _search_tavily(query: str) -> list[dict]:
+    resp = requests.post(
+        TAVILY_UPSTREAM,
+        json={"query": query, "max_results": TOP_K},
+        headers={"Authorization": f"Bearer {TAVILY_API_KEY}",
+                 "Content-Type": "application/json"},
+        timeout=UPSTREAM_TIMEOUT,
+    )
+    print(f"[tavily] status={resp.status_code} query={query!r}", flush=True)
+    resp.raise_for_status()
+    obj = resp.json()
+    hits = [{"url": r.get("url", ""), "text": r.get("content", "")}
+            for r in obj.get("results") or []]
+    if not hits:
+        print(f"[tavily] zero hits; body_head={resp.text[:300]!r}", flush=True)
+    return hits
+
+
+def _search_upstream(query: str) -> list[dict]:
     try:
-        raw_hits = _search_upstream(query)
-    except Exception:
-        raw_hits = []
+        if SEARCH_BACKEND == "tavily" and TAVILY_API_KEY:
+            return _search_tavily(query)
+        return _search_duckduckgo(query)
+    except Exception as e:
+        print(f"[search] backend={SEARCH_BACKEND} error={e!r}", flush=True)
+        return []
+
+
+def _build_response(query: str) -> dict:
+    raw_hits = _search_upstream(query)
 
     by_canonical: dict[str, dict] = {}
     for hit in raw_hits:
