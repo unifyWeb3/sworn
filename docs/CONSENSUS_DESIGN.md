@@ -49,6 +49,38 @@ proxy's `[SEARCH]` evidence, and a reworded restatement of the same claim resolv
 identically — confirming both that the proxy carries decisive claims past a weak own-source,
 and that its determinism holds across independent resolutions.
 
+## Economic security
+
+The band only matters because real GEN is at stake on every side of it — this is the
+part that makes SWORN a dispute layer and not a labeling service:
+
+- **Bond floor, rising with grief**: every `swear`/`challenge` must clear
+  `_effective_min_bond(who) = min_bond * (1 + grief_strikes[who])`. The floor
+  (`min_bond`, 0.01 GEN by default) is fixed, but each settled assertion — `TRUE`,
+  `FALSE`, or `UNRESOLVABLE` — bumps a strike against whichever side just lost
+  (challenger on `TRUE`, asserter on `FALSE`, **both** on `UNRESOLVABLE`), so a repeat
+  griefer or spammer faces a strictly increasing bar to keep playing. Measured live:
+  by the time this address had ~15 settled assertions against it, the effective floor
+  had risen to roughly 0.16 GEN from a 0.01 GEN base.
+- **Challenger bond ≥ asserter bond**: `challenge()` rejects any bond below the
+  asserter's own — a challenger can't contest with a token amount and hope to win big
+  off someone else's larger stake; their downside matches what they're putting at risk
+  upstream.
+- **Slash split**: on `TRUE`, the asserter takes the challenger's bond minus
+  `challenge_fee_bps` (5% default) to the protocol; on `FALSE`, symmetric in the
+  asserter's bond. The winner's own bond is simply returned — slashing only ever
+  touches the loser's stake.
+- **`UNRESOLVABLE` is loss-making for both sides** — the asserter loses
+  `asserter_penalty_bps` (10% default) of their bond, the challenger loses
+  `challenge_fee_bps` of theirs, both booked to `protocol_fees`. Plausible-but-
+  unfalsifiable claims and reflexive challenges are both priced, not free.
+- **Payouts are a separate, proven mechanism from settlement** — `resolve()` decides
+  the label and the ledger entries deterministically and atomically; *delivering* the
+  GEN is a distinct step (`claim_bond()` records the intent, an off-chain relayer
+  delivers it — see `docs/GENLAYER-FEEDBACK.md` for why `emit_transfer` couldn't do
+  this directly). Confirmed end-to-end with a live balance-delta, not just a clean
+  `ACCEPTED` poll: winner `+0.039000 GEN`, loser `-0.039003 GEN`.
+
 ## Determinism sandwich
 
 The LLM only **proposes a label**. Everything settlement-critical is deterministic and never touches the model:
