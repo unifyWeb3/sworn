@@ -93,6 +93,11 @@ def main() -> int:
         print(raw_read(client, account, A, "read_truth", [sys.argv[2]]))
         print(raw_read(client, account, A, "get_assertion", [sys.argv[2]]))
 
+    elif cmd == "claim":
+        tx = client.write_contract(address=A, function_name="claim_bond", args=[sys.argv[2]])
+        print("tx", tx, "->", poll(client, tx))
+        print("balance:", client.get_balance(account.address) / 1e18, "GEN")
+
     else:
         print("unknown cmd; see header for usage")
     return 0

@@ -12,9 +12,9 @@ It is composable infrastructure the ecosystem builds on, and a one-line demonstr
 |---|---|
 | **Gate-zero** | probe ready (`contracts/gatezero.py`) — run first, see `GATEZERO_RUNBOOK.md` |
 | **Phase 1 — deterministic core** | LIVE in `contracts/sworn.py`: `swear / challenge / finalize_unchallenged / claim_bond / read_truth` + guards + slash math + greybox |
-| **Phase 2 — `resolve()` (WEB_EVENT)** | written to spec, **GATED** behind `enable_resolve()` until gate-zero G0-TIME is green + finalization-rate run |
+| **Phase 2 — `resolve()` (WEB_EVENT)** | **LIVE** — legible text-rendered evidence + a deterministic independent-search proxy (`proxy/`), both verified load-bearing on Bradbury; see `docs/CONSENSUS_DESIGN.md` and the measured curve in `docs/FINALIZATION_RATE.md` |
 | **Phase 3 — `ONCHAIN_METRIC`** | stubbed (`_settle_onchain`) — pinned-block eth_call sandwich |
-| **Phase 4 — tests** | band test passing; deterministic-core + finalization-rate to wire against Studio |
+| **Phase 4 — tests** | band test passing; deterministic-core + finalization-rate measured live (Phase 2) |
 | **Phase 5 — frontend** | scaffold note in `frontend/` |
 
 ## Quickstart
@@ -41,19 +41,26 @@ python deploy/deploy.py sworn
 ```
 contracts/
   gatezero.py   gate-zero probe (run first)
-  sworn.py      the SWORN Intelligent Contract (Phase 1 live; resolve() gated)
+  sworn.py      the SWORN Intelligent Contract (Phase 1 + 2 live)
 deploy/
   deploy.py     deploy gatezero|sworn to Bradbury, pin address
 scripts/
   _gl.py        shared client + raw gen_call read helper
   gatezero_run.py  execute G0-LIVE / G0-TIME probes
+  sworn_smoke.py   on-chain smoke: swear/challenge/finalize/resolve
+  finrate.py       Phase 2 finalization-rate measurement (live, writes docs/FINALIZATION_RATE.md)
 tests/direct/
   test_validator_band.py       THE band test (passing, pure-python)
   test_deterministic_core.py   Phase-1 acceptance checklist (wire to Studio)
+  conftest.py                  GRADED_CORPUS — graded-difficulty statements + real sources
 docs/
-  CONSENSUS_DESIGN.md          the band, labels, determinism sandwich, timing
+  CONSENSUS_DESIGN.md          the band, labels, determinism sandwich, timing, evidence + search design
   GENLAYER-FEEDBACK.md         runner quirks + workarounds (a featuring signal)
-proxy/search_proxy.md          deterministic independent-search proxy spec (Phase 2)
+  FINALIZATION_RATE.md         measured live finalization curve (Phase 2, Task 4)
+proxy/
+  app.py            deterministic independent-search proxy (Flask, deployed to Render)
+  search_proxy.md   design spec — why determinism-per-round matters
+  README.md         deploy + verify steps
 frontend/README.md             Phase-5 routes
 GATEZERO_RUNBOOK.md            exact run steps + results template
 ```

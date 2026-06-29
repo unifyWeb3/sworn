@@ -77,6 +77,10 @@ _MAX_SOURCES = 3
 _PER_SOURCE_CAP = 3000
 _EVIDENCE_CAP = 8000
 
+# Phase 2: deterministic independent-search proxy (see proxy/search_proxy.md). The
+# contract never holds a search-API key; the proxy holds it server-side.
+SEARCH_PROXY = "https://sworn.onrender.com/"
+
 
 @allow_storage
 @dataclass
@@ -315,7 +319,7 @@ class Sworn(gl.Contract):
         statement = base64.b64decode(a.statement_b64).decode("utf-8")
         sources = [s for s in a.sources]
 
-        out = self._resolve_consensus(a.kind, statement, sources, a.spec_json)
+        out = self._resolve_consensus(a.kind, statement, sources, a.spec_json, assertion_id)
         label = out["label"]
         a.label = label
         a.reason = str(out.get("reason", ""))[:240]
@@ -353,15 +357,17 @@ class Sworn(gl.Contract):
         self.grief_strikes[who] = u256(self._strike(who) + 1)
 
     # --- the consensus core (PATCH-2): LLM proposes a label; chain settles ----------
-    def _resolve_consensus(self, kind: str, statement: str, sources: list[str], spec_json: str) -> dict:
+    def _resolve_consensus(self, kind: str, statement: str, sources: list[str], spec_json: str,
+                            round_key: str) -> dict:
         if kind == KIND_ONCHAIN_METRIC:
             return self._settle_onchain(spec_json)            # Phase 3
 
         statement_local = statement
         sources_local = list(sources)
+        round_key_local = round_key
 
         def leader_fn() -> dict:
-            evidence = _gather_web_evidence(statement_local, sources_local)
+            evidence = _gather_web_evidence(statement_local, sources_local, round_key_local)
             if evidence == "":
                 raise gl.vm.UserError(ERR_NO_EVIDENCE)        # static -> validators finalize the failure
             out = gl.nondet.exec_prompt(_prompt(statement_local, evidence), response_format="json")
@@ -505,9 +511,10 @@ class Sworn(gl.Contract):
 # ====================================================================== #
 #  module-level evidence + prompt helpers (run inside the nondet block)  #
 # ====================================================================== #
-def _gather_web_evidence(statement: str, sources: list[str]) -> str:
+def _gather_web_evidence(statement: str, sources: list[str], round_key: str) -> str:
     """Fetch asserter sources + independent search; skip non-200, cap length, sanitize.
-    Independent search proxy is added in Phase 2 (see proxy/search_proxy.md)."""
+    round_key (the assertion id) keys the search proxy's cache so every validator in
+    this resolve() round sees byte-identical independent-search evidence."""
     blobs: list[str] = []
     total = 0
     for url in sources:
@@ -520,8 +527,49 @@ def _gather_web_evidence(statement: str, sources: list[str]) -> str:
             total += len(text)
         if total >= _EVIDENCE_CAP:
             break
-    # Phase 2: append independent search via gl.nondet.web.post(SEARCH_PROXY, body=json.dumps({...}))
+
+    try:
+        raw = _call_search_proxy(json.dumps({"query": statement, "round": round_key}))
+        obj = json.loads(raw) if raw else None
+        for r in (obj.get("results") or [])[:5] if isinstance(obj, dict) else []:
+            t = _sanitize_evidence(str(r.get("text", "")))[:_PER_SOURCE_CAP]
+            if t:
+                blobs.append("[SEARCH] " + str(r.get("url", "")) + "\n" + t)
+    except Exception:
+        pass                                       # degrade to sources-only; never fail resolve
+
     return "\n\n".join(blobs)[:_EVIDENCE_CAP]
+
+
+def _proxy_response_text(resp) -> str:
+    """Normalize whatever gl.nondet.web's POST call returns: a plain string, or a
+    response-like object exposing a .body (str or bytes)."""
+    if isinstance(resp, str):
+        return resp
+    body = getattr(resp, "body", None)
+    if isinstance(body, bytes):
+        return body.decode("utf-8", "replace")
+    if isinstance(body, str):
+        return body
+    return str(resp)
+
+
+def _call_search_proxy(payload_json: str) -> str:
+    """The pinned runner's exact POST surface isn't locally inspectable (genlayer is a
+    GenVM-only module); probe .post() (per proxy/search_proxy.md) then .request(), and
+    degrade to no search evidence rather than ever fail resolve()."""
+    headers = {"Content-Type": "application/json"}
+    try:
+        return _proxy_response_text(
+            gl.nondet.web.post(SEARCH_PROXY, body=payload_json, headers=headers))
+    except Exception:
+        pass
+    try:
+        return _proxy_response_text(
+            gl.nondet.web.request(SEARCH_PROXY, method="POST", body=payload_json, headers=headers))
+    except Exception:
+        pass
+    return ""
 
 
 def _read_source_text(url: str) -> str:
