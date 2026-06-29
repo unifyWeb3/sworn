@@ -111,3 +111,57 @@ Running log of GenVM / SDK / testnet quirks hit while building SWORN, and the wo
   is high. Root cause unconfirmed (validator/leader contention under load vs. an actual
   `"latest-nonfinal"` rollback semantic) — worth a direct question to GenLayer about what
   `ACCEPTED` actually guarantees and how to wait for true finality if measuring throughput.
+
+## Phase 3 (real GEN payouts)
+
+- **The Phase-1 native-GEN transfer guess was simply wrong**: `genlayer.chain.Account(addr)
+  .emit_transfer(value, on='finalized')` uses a `genlayer.chain` module that doesn't appear
+  anywhere in the actual SDK source, and an `on=` kwarg the real transfer payload
+  (`TransactionDataKwArgs`, value-only) doesn't accept. This is why every `claim_bond()` call
+  all through Phase 2 polled `ACCEPTED` but `payout_claimed` never flipped: the call inside
+  `_pay()` raised (bad import / unexpected kwarg) and the whole transaction reverted atomically,
+  rolling back `payout_claimed = True` right along with it — no error visible to the caller,
+  only a payout that silently never happened.
+- **The real `ContractProxy.emit_transfer` API** (confirmed by fetching actual SDK source —
+  `genlayer` isn't pip-installable for local introspection; `pip install genlayer` resolves to
+  an unrelated 1.3 KB placeholder package on PyPI, had to pull
+  `_modules/genlayer/py/eth/generate.html` from `sdk.genlayer.com` directly): `emit_transfer`
+  lives on `ContractProxy` itself, independent of whatever `View`/`Write` methods the interface
+  declares, and takes only `value` (no `on=`). Fixing the call shape made `claim_bond()` stop
+  reverting (`payout_claimed` now flips to `True` cleanly) — **but it still does not move any
+  GEN.** Verified two ways: (1) the two-party `payout_proof` balance-delta test showed the
+  winner's wallet unchanged besides gas, even after watching the underlying tx for 15 minutes
+  in case of an async/finalization-gated settlement; (2) a throwaway pair of contracts (a
+  "sender" with a `send_to(target, amount)` method calling `emit_transfer`, and a "receiver"
+  with a payable `__receive__`) showed the sender's balance, the receiver's balance, AND the
+  receiver's `__receive__`-driven counter **all** unchanged after the call. So this isn't an
+  EOA-vs-contract distinction — `emit_transfer(value=...)` appears to be a genuine no-op on
+  this pinned Bradbury runner regardless of target type, full stop.
+- **What actually works: a plain signed L1 transaction, no GenVM call at all.**
+  `GenLayerClient` (the off-chain `genlayer_py` client) subclasses `web3.py`'s `Eth` directly,
+  and Bradbury's underlying chain is a normal EVM-compatible chain underneath the GenVM
+  consensus layer. Building, signing (via `eth_account.LocalAccount.sign_transaction`), and
+  sending a standard native-value transfer (`to`, `value`, `gas=21000`, `chainId=4221`) via
+  `client.send_raw_transaction(...)` settles **instantly** (`status: '0x1'` in the same call,
+  no polling needed) and moves the exact GEN amount. This is a real, fundamental difference
+  from GenVM's contract-mediated `emit_transfer` — it bypasses GenVM/consensus entirely and
+  hits the L1 directly.
+- **Consequence for the contract design**: `_pay()`/`claim_bond()` cannot deliver GEN *from the
+  contract's own custodied balance* — there is currently no working transfer-out primitive at
+  the GenVM layer, so bonds collected via `swear`/`challenge` (confirmed real and correctly
+  custodied — the contract's on-chain balance does grow by exactly the bonds paid in) are
+  presently **stranded once inside the contract**, with no code-level way to extract them. The
+  practical fix is a non-custodial settlement-intent pattern: `claim_bond()` only records *who
+  is owed what* (unchanged contract logic otherwise), and `scripts/relay_payouts.py` — an
+  off-chain relayer with its own independently funded wallet — reads claimed-but-undelivered
+  payouts and sends the real GEN via the plain-L1-transaction method above. The relayer
+  maintains its own local delivery ledger (`scripts/.relay_state.json`, gitignored) as its
+  idempotency guard, since `payout_claimed=True` only means "the winner asked," not "it was
+  paid." Confirmed end-to-end: `scripts/sworn_smoke.py payout_proof` produced an exact
+  balance-delta match (winner +0.039000 GEN, loser −0.039003 GEN, the 0.000003 difference being
+  the relay tx's own gas).
+- **Confirming a transfer succeeded needs a two-party balance-delta proof**, not just a clean
+  `ACCEPTED` poll — that was the exact trap that hid the original bug for an entire phase, and
+  also caught a `LEADER_TIMEOUT` on `claim_bond()` itself mid-proof (transient, fixed by
+  retrying the call — the relay step now refuses to run unless `claim_bond` durably succeeded
+  first, to avoid ever relaying against an unrecorded claim).

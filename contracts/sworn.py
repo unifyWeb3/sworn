@@ -264,7 +264,12 @@ class Sworn(gl.Contract):
 
     @gl.public.write
     def claim_bond(self, assertion_id: str) -> None:
-        """Pull-payment: winner withdraws their owed amount once, after resolution."""
+        """Mark the caller's payout as claimed -- the settlement-intent half of a
+        non-custodial pull-payment (see _pay's docstring for why this contract can't
+        deliver native GEN itself). Idempotent: a second claim raises
+        ERR_NOTHING_TO_CLAIM. scripts/relay_payouts.py watches for payout_claimed=True
+        and is the half that actually moves GEN, from a separately funded relayer
+        wallet, via a plain L1 transaction."""
         a = self.assertions.get(assertion_id)
         if a is None:
             raise gl.vm.UserError(ERR_NOT_FOUND)
@@ -281,14 +286,17 @@ class Sworn(gl.Contract):
         if amt <= 0:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
         a.payout_claimed = True
-        self._pay(gl.message.sender_address, amt)
-
-    def _pay(self, who: Address, amt: int) -> None:
-        # [VERIFY-ON-DOCS] confirm native-GEN transfer API on Bradbury.
-        # NOEMACHRON/cohort emit settlement intents for an off-chain relayer; the direct
-        # path is account.emit_transfer(value, on='finalized') via gl chain accounts.
-        from genlayer import chain as _chain  # local import: keep top-level clean
-        _chain.Account(who).emit_transfer(u256(amt), on="finalized")
+        # No on-chain transfer here -- see docs/GENLAYER-FEEDBACK.md: ContractProxy.
+        # emit_transfer(value=...) (genlayer.py.eth.generate.ContractProxy, the real
+        # API, confirmed against SDK source) does not revert but also does not move
+        # GEN on this pinned Bradbury runner, for EOA *or* contract targets -- verified
+        # live with a throwaway sender/receiver contract pair. claim_bond() is the
+        # settlement-intent half of a non-custodial pull-payment; scripts/relay_payouts.py
+        # is the half that actually delivers GEN, via a plain L1 transaction from a
+        # separately funded relayer wallet (confirmed working: a raw signed tx moved
+        # value instantly). The bonds this contract custodies (swear/challenge value=)
+        # are real and held correctly, but currently cannot be paid out *from the
+        # contract itself* -- the relayer wallet needs its own GEN.
 
     def _clear_dedup(self, a: Assertion) -> None:
         canon = self._canonical(base64.b64decode(a.statement_b64).decode("utf-8"))
