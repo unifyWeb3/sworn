@@ -8,6 +8,7 @@ Usage (project root, venv active):
   python scripts/sworn_smoke.py list
   python scripts/sworn_smoke.py get  <assertion_id>
   python scripts/sworn_smoke.py truth <assertion_id>
+  python scripts/sworn_smoke.py dispute <assertion_id>        # Phase 3 Task 2: economic summary
   python scripts/sworn_smoke.py challenge <assertion_id>      # bonds a challenge -> CHALLENGED
   python scripts/sworn_smoke.py finalize  <assertion_id>      # after window, no challenge -> TRUE
   python scripts/sworn_smoke.py payout_proof                  # Phase 3 Task 1: balance-delta proof
@@ -71,6 +72,9 @@ def main() -> int:
 
     elif cmd == "truth":
         print(raw_read(client, account, A, "read_truth", [sys.argv[2]]))
+
+    elif cmd == "dispute":
+        print(raw_read(client, account, A, "dispute_summary", [sys.argv[2]]))
 
     elif cmd == "challenge":
         tx = client.write_contract(address=A, function_name="challenge",

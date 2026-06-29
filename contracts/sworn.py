@@ -492,6 +492,52 @@ class Sworn(gl.Contract):
         }
 
     @gl.public.view
+    def dispute_summary(self, assertion_id: str) -> dict:
+        """The economic story of a dispute in one read: who won, who was slashed, by
+        how much, and the protocol's cut. Pure derivation from existing stored fields
+        (same settlement math as resolve()) -- no new storage."""
+        a = self.assertions.get(assertion_id)
+        if a is None:
+            raise gl.vm.UserError(ERR_NOT_FOUND)
+
+        bond = int(a.bond)
+        cbond = int(a.challenger_bond)
+        fee_bps = int(self.challenge_fee_bps)
+
+        winner = ""
+        loser = ""
+        slashed_amount = 0
+        protocol_fee = 0
+        if a.status == ST_TRUE:
+            winner, loser = a.asserter, a.challenger
+            slashed_amount = cbond
+            protocol_fee = cbond * fee_bps // 10000
+        elif a.status == ST_FALSE:
+            winner, loser = a.challenger, a.asserter
+            slashed_amount = bond
+            protocol_fee = bond * fee_bps // 10000
+        elif a.status == ST_UNRESOLVABLE:
+            # no single winner -- both sides lose a fraction (design law: neither
+            # frivolous assertions nor frivolous challenges are free).
+            pen = bond * int(self.asserter_penalty_bps) // 10000
+            cfee = cbond * fee_bps // 10000
+            slashed_amount = pen + cfee
+            protocol_fee = pen + cfee
+
+        return {
+            "asserter": str(a.asserter),
+            "challenger": str(a.challenger),
+            "bond": str(bond),
+            "challenger_bond": str(cbond),
+            "winner": str(winner),
+            "loser": str(loser),
+            "slashed_amount": str(slashed_amount),
+            "protocol_fee": str(protocol_fee),
+            "label": a.label,
+            "claimed": a.payout_claimed,
+        }
+
+    @gl.public.view
     def list_assertions(self, status_filter: str) -> list[str]:
         if status_filter == "":
             return [i for i in self.assertion_ids]
