@@ -38,13 +38,20 @@ around, not an afterthought.
 
 - Bonds are **really custodied** — `swear`/`challenge` collect native GEN into the
   contract; confirmed by reading the contract's own on-chain balance.
-- Bonds are **really paid out** — not just an `ACCEPTED` poll, a measured
-  balance-delta: winner `+0.039000 GEN`, loser `-0.039003 GEN` (the difference is the
-  delivery tx's own gas). See [`docs/GENLAYER-FEEDBACK.md`](docs/GENLAYER-FEEDBACK.md)
-  for why this needed an off-chain relayer (`scripts/relay_payouts.py`) rather than a
-  direct on-chain transfer — GenVM's `emit_transfer` is confirmed broken on this
-  runner for both EOA and contract targets, a structural limitation that applies to
-  *any* contract built here, not just SWORN.
+- **The payout model is settlement-intent + off-chain relayer.** `claim_bond()` runs
+  fully on-chain and records a *settlement intent*: it computes who is owed what
+  (already stored in `payout_asserter`/`payout_challenger`), flips `payout_claimed`
+  to `True`, and that's it. The *verdict* — who won, by how much, what the protocol
+  keeps — is entirely trustless and on-chain. The *cash delivery* is handled by
+  `scripts/relay_payouts.py`, an off-chain relayer that reads pending settlement
+  intents and sends real GEN from a separately-funded relayer wallet via a plain
+  signed L1 transaction. This is necessary because GenVM's `emit_transfer` is a
+  confirmed no-op on this runner (verified for both EOA and contract targets —
+  see [`docs/GENLAYER-FEEDBACK.md`](docs/GENLAYER-FEEDBACK.md)), a structural
+  limitation of the pinned runner, not specific to SWORN.
+- Payout delivery is **proven by balance-delta**, not just an `ACCEPTED` poll:
+  winner `+0.039000 GEN`, loser `-0.039003 GEN` (the 3-wei difference is the
+  relay tx's own gas).
 - `dispute_summary(assertion_id)` reads the whole economic story in one call: winner,
   loser, slashed amount, protocol fee.
 - A real consumer contract (`contracts/consumer_escrow.py`) gates its own release on
@@ -69,8 +76,8 @@ prompt-correctness bugs). Full methodology and the honest caveat:
 | **Gate-zero** | probe ready (`contracts/gatezero.py`) — run first, see `GATEZERO_RUNBOOK.md` |
 | **Phase 1 — deterministic core** | LIVE: `swear / challenge / finalize_unchallenged / claim_bond / read_truth` + guards + slash math + greybox |
 | **Phase 2 — `resolve()` (WEB_EVENT)** | LIVE — legible text-rendered evidence + a deterministic independent-search proxy (`proxy/`), both verified load-bearing |
-| **Phase 3 — real economics** | LIVE — GEN payouts via off-chain relayer (balance-delta proven), `dispute_summary` view, `consumer_escrow` composability proven both ways |
-| **Phase 3 — `ONCHAIN_METRIC`** | stubbed (`_settle_onchain`) — pinned-block eth_call sandwich |
+| **Phase 3 — real economics** | LIVE — GEN payouts via settlement-intent + off-chain relayer (balance-delta proven), `dispute_summary` view, `consumer_escrow` composability proven both ways |
+| **Phase 3 — `ONCHAIN_METRIC`** | **LIVE** — TRUE and FALSE claims resolved against real Ethereum mainnet state via `eth_call` proxied through Render (per-round block pinning, Alchemy key server-side) |
 | **Phase 4 — tests** | band test passing; deterministic-core + finalization-rate measured live |
 | **Phase 5 — frontend** | scaffold note in `frontend/` |
 
@@ -126,7 +133,6 @@ frontend/README.md             Phase-5 routes
 GATEZERO_RUNBOOK.md             exact run steps + results template
 ```
 
-Deploy target: **Bradbury (chain 4221)**. Runner: `py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6`.
-Pinned SWORN address: `0x9e5Fa968e89642Ae2e10866f1110d878a6dB9510` (see
-`deploy/sworn.deployment.json` for the current deployment; this address rotates on
-redeploy).
+Deploy target: **Bradbury (chain 4221)**. Runner: `py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6`.  
+Pinned SWORN address: [`0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd`](https://explorer-bradbury.genlayer.com/contract/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)  
+(see `deploy/sworn.deployment.json`; rotates on redeploy).
