@@ -747,7 +747,9 @@ def _parse_onchain_spec(spec_json: str) -> dict:
     rpc = str(spec.get("chain", "")).strip()
     comparator = str(spec.get("comparator", "")).strip()
     threshold_raw = spec.get("threshold", None)
-    if not rpc.startswith("https://") or comparator not in _COMPARATORS or threshold_raw is None:
+    # chain is now a label (e.g. "ethereum-mainnet") not a URL -- the Render proxy
+    # holds the keyed RPC URL server-side; the contract never sees it.
+    if not rpc or comparator not in _COMPARATORS or threshold_raw is None:
         raise gl.vm.UserError(ERR_BAD_SPEC)
     try:
         threshold = int(str(threshold_raw))
