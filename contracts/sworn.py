@@ -805,34 +805,52 @@ def _rpc_via_proxy(spec_chain: str, method: str, params: list, round_key: str) -
         raise gl.vm.UserError(ERR_RPC_UNREACHABLE)
 
 
+ERR_ONCHAIN_EXEC = "[EXTERNAL] onchain read failed"
+
+
 def _settle_onchain(spec_json: str, round_key: str) -> dict:
+    """Wraps the whole body in try/except so any raw Python exception becomes a
+    static UserError ([EXTERNAL] onchain read failed) instead of FINISHED_WITH_ERROR.
+    Without this wrapper, an unexpected exception causes all 5 validators to run
+    leader_fn(), also except, return False, and the round produces zero agreements --
+    an opaque failure with no legible error string in the receipt."""
+    try:
+        return _settle_onchain_inner(spec_json, round_key)
+    except gl.vm.UserError:
+        raise                                    # already classified; propagate as-is
+    except Exception:
+        raise gl.vm.UserError(ERR_ONCHAIN_EXEC)  # raw exception -> legible static error
+
+
+def _settle_onchain_inner(spec_json: str, round_key: str) -> dict:
     spec = _parse_onchain_spec(spec_json)
     chain = spec["rpc"]
-    # Use "latest" as the block tag: the proxy cache ensures all validators in this
-    # round receive byte-identical results from Alchemy regardless (first caller's
-    # response is pinned; subsequent calls replay the same cached hex). This eliminates
-    # the separate eth_blockNumber round-trip that was causing GenVM leader-fn timeouts
-    # (3 proxy calls -> 1 round too slow), while keeping full determinism via caching.
-    block_tag = "latest"
+    block_tag = "latest"   # proxy pins via per-round lock; all validators get same cached hex
 
     threshold = spec["threshold"]
     if spec["token_denominated"] and spec["contract"]:
         decimals = _rpc_via_proxy(chain, "eth_call",
-                                   [{"to": spec["contract"], "data": _selector("decimals()")},
+                                   [{"to": spec["contract"],
+                                     "data": _selector("decimals()")},
                                     block_tag],
                                    round_key + ":dec")
         threshold = threshold * (10 ** decimals)
 
     if spec["contract"] and spec["function_sig"]:
         value = _rpc_via_proxy(chain, "eth_call",
-                                [{"to": spec["contract"], "data": _selector(spec["function_sig"])},
+                                [{"to": spec["contract"],
+                                  "data": _selector(spec["function_sig"])},
                                  block_tag],
                                 round_key + ":val")
     else:
-        value = _rpc_via_proxy(chain, "eth_getBalance", [spec["contract"], block_tag],
-                                round_key + ":bal")
+        value = _rpc_via_proxy(chain, "eth_getBalance",
+                               [spec["contract"], block_tag],
+                               round_key + ":bal")
 
     ok = _cmp(value, spec["comparator"], threshold)
     label = LABEL_TRUE if ok else LABEL_FALSE
-    reason = f"onchain value={value} {spec['comparator']} threshold={threshold} @proxy-latest"[:240]
+    # Avoid f-string with nested quotes (may not be valid in all GenVM Python builds).
+    # Use explicit str() concatenation instead.
+    reason = ("onchain value=" + str(value) + " " + str(spec["comparator"])
+              + " threshold=" + str(threshold) + " @proxy-latest")[:240]
     return {"label": label, "reason": reason, "anchor": 0}
