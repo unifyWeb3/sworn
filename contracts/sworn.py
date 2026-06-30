@@ -765,7 +765,21 @@ def _parse_onchain_spec(spec_json: str) -> dict:
     }
 
 
+_KNOWN_SELECTORS = {
+    # Pre-computed 4-byte selectors for common ERC-20/ERC-721 view functions.
+    # Avoids calling Keccak256 inside the GenVM sandbox for the common case;
+    # falls back to on-the-fly computation for anything not in the table.
+    "totalSupply()":    "0x18160ddd",
+    "decimals()":       "0x313ce567",
+    "balanceOf(address)": "0x70a08231",
+    "symbol()":         "0x95d89b41",
+    "name()":           "0x06fdde03",
+}
+
+
 def _selector(function_sig: str) -> str:
+    if function_sig in _KNOWN_SELECTORS:
+        return _KNOWN_SELECTORS[function_sig]
     return "0x" + Keccak256(function_sig.encode("utf-8")).digest()[:4].hex()
 
 
