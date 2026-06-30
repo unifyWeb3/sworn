@@ -182,27 +182,105 @@ def get_or_create(query: str, round_key: str) -> dict:
         return obj
 
 
-def _rpc_forward(payload: dict) -> dict:
+RPC_TIMEOUT = 8      # hard limit for every Alchemy call -- fast-fail, not 400s hang
+BLK_LOCK_TIMEOUT = 20  # wait at most 20s for another validator to write the block file
+
+def _get_or_pin_block(round_key: str) -> str:
+    """Pin ONE block height per round, behind a per-round FileLock.
+
+    The first of N simultaneous validators calls eth_blockNumber once and caches
+    the concrete hex height; all others read the same height once the lock releases.
+    This is separate from the per-(payload,round) eth_call cache so that multiple
+    different call types in the same round (e.g. decimals + totalSupply) all use
+    an identical block without triggering additional eth_blockNumber calls.
+
+    Why a separate file, not the JSON cache: we need the block height BEFORE we
+    build the canonical payload key (the payload contains the pinned block tag).
+    """
+    blk_hash = hashlib.sha256(("blk\x00" + round_key).encode("utf-8")).hexdigest()
+    blk_path = os.path.join(CACHE_DIR, blk_hash + ".blk")
+    blk_lock = os.path.join(CACHE_DIR, blk_hash + ".blk.lock")
+
+    if os.path.exists(blk_path):
+        return open(blk_path).read().strip()
+
+    with FileLock(blk_lock, timeout=BLK_LOCK_TIMEOUT):
+        if os.path.exists(blk_path):      # winner already wrote it while we waited
+            return open(blk_path).read().strip()
+
+        resp = requests.post(
+            ETH_RPC_URL,
+            json={"jsonrpc": "2.0", "id": 0, "method": "eth_blockNumber", "params": []},
+            timeout=RPC_TIMEOUT,
+        )
+        resp.raise_for_status()
+        current = int(resp.json()["result"], 16)
+        pinned = hex(max(current - 5, 0))   # 5-block confirmation margin
+        print(f"[rpc] round={round_key[:24]}... pinned block={pinned}", flush=True)
+
+        fd, tmp = tempfile.mkstemp(dir=CACHE_DIR, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(pinned)
+            os.replace(tmp, blk_path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return pinned
+
+
+def _rpc_forward(payload: dict, pinned_block: str) -> dict:
+    """Forward a JSON-RPC call to Alchemy, substituting the pinned block for 'latest'."""
     if not ETH_RPC_URL:
         raise RuntimeError("ETH_RPC_URL not configured")
-    resp = requests.post(ETH_RPC_URL, json=payload, timeout=UPSTREAM_TIMEOUT)
-    print(f"[rpc] status={resp.status_code} method={payload.get('method')!r}", flush=True)
+    method = payload.get("method", "")
+    params = list(payload.get("params", []))
+    if method in ("eth_call", "eth_getBalance", "eth_getCode") and params:
+        if str(params[-1]).lower() == "latest":
+            params[-1] = pinned_block
+            payload = {**payload, "params": params}
+    resp = requests.post(ETH_RPC_URL, json=payload, timeout=RPC_TIMEOUT)
+    tail = str(params[-1]) if params else ""
+    print(f"[rpc] status={resp.status_code} method={method!r} block={tail!r}", flush=True)
     resp.raise_for_status()
     return resp.json()
 
 
 def rpc_get_or_create(payload: dict, round_key: str) -> dict:
-    canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    """Pin block for this round (once), then cache the eth_call result.
+
+    Order matters:
+    1. Pin block via _get_or_pin_block -- one eth_blockNumber call shared by all
+       validators in this round, regardless of how many hit simultaneously.
+    2. Rewrite 'latest' in the canonical payload to the concrete pinned block
+       so the eth_call cache key is block-stable (not 'latest'-literal).
+    3. Cache the eth_call result behind a per-payload FileLock.
+    """
+    pinned = _get_or_pin_block(round_key)
+
+    # Rewrite the canonical payload to use the pinned block before hashing
+    params = list(payload.get("params", []))
+    pinned_payload = payload
+    if params and str(params[-1]).lower() == "latest":
+        params[-1] = pinned
+        pinned_payload = {**payload, "params": params}
+
+    canonical = json.dumps(pinned_payload, separators=(",", ":"), sort_keys=True)
     key = _cache_key(canonical, round_key)
     path, lock_path = _cache_paths(key)
+
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
-    with FileLock(lock_path, timeout=UPSTREAM_TIMEOUT + 10):
+
+    with FileLock(lock_path, timeout=BLK_LOCK_TIMEOUT):
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as f:
                 return json.load(f)
-        obj = _rpc_forward(payload)
+        obj = _rpc_forward(pinned_payload, pinned_block=pinned)
         _atomic_write_json(path, obj)
         return obj
 

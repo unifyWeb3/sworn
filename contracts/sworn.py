@@ -806,13 +806,12 @@ def _rpc_via_proxy(spec_chain: str, method: str, params: list, round_key: str) -
 def _settle_onchain(spec_json: str, round_key: str) -> dict:
     spec = _parse_onchain_spec(spec_json)
     chain = spec["rpc"]
-
-    # Pin the block via the proxy so all validators agree on a stable anchor.
-    # round_key differentiates block-number queries per assertion (each assertion
-    # pins to a different block, cached independently).
-    anchor_raw = _rpc_via_proxy(chain, "eth_blockNumber", [], round_key + ":blk")
-    anchor = max(anchor_raw - _CONFIRM_DEPTH, 0)
-    block_tag = hex(anchor)
+    # Use "latest" as the block tag: the proxy cache ensures all validators in this
+    # round receive byte-identical results from Alchemy regardless (first caller's
+    # response is pinned; subsequent calls replay the same cached hex). This eliminates
+    # the separate eth_blockNumber round-trip that was causing GenVM leader-fn timeouts
+    # (3 proxy calls -> 1 round too slow), while keeping full determinism via caching.
+    block_tag = "latest"
 
     threshold = spec["threshold"]
     if spec["token_denominated"] and spec["contract"]:
@@ -833,5 +832,5 @@ def _settle_onchain(spec_json: str, round_key: str) -> dict:
 
     ok = _cmp(value, spec["comparator"], threshold)
     label = LABEL_TRUE if ok else LABEL_FALSE
-    reason = f"onchain value={value} {spec['comparator']} threshold={threshold} @block={anchor}"[:240]
-    return {"label": label, "reason": reason, "anchor": anchor}
+    reason = f"onchain value={value} {spec['comparator']} threshold={threshold} @proxy-latest"[:240]
+    return {"label": label, "reason": reason, "anchor": 0}
