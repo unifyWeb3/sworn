@@ -58,6 +58,14 @@ DDG_HEADERS = {
 
 TAVILY_UPSTREAM = "https://api.tavily.com/search"
 
+# Phase 3 Task 5: ONCHAIN_METRIC eth_call proxy. Validators can't reliably hit public
+# Ethereum RPC endpoints directly (same datacenter IP-blocking issue as DDG for search).
+# The contract calls POST /rpc with {"payload": <json-rpc dict>, "round": str, "chain": str};
+# this proxy caches by (canonical_payload, round) and forwards to a keyed endpoint held
+# server-side. Cache semantics are identical to the search route -- same (payload, round)
+# always returns byte-identical JSON, so all validators in one round see the same state.
+ETH_RPC_URL = os.environ.get("ETH_RPC_URL", "").strip()
+
 os.makedirs(CACHE_DIR, exist_ok=True)
 app = Flask(__name__)
 
@@ -172,6 +180,49 @@ def get_or_create(query: str, round_key: str) -> dict:
         obj = _build_response(query)
         _atomic_write_json(path, obj)
         return obj
+
+
+def _rpc_forward(payload: dict) -> dict:
+    if not ETH_RPC_URL:
+        raise RuntimeError("ETH_RPC_URL not configured")
+    resp = requests.post(ETH_RPC_URL, json=payload, timeout=UPSTREAM_TIMEOUT)
+    print(f"[rpc] status={resp.status_code} method={payload.get('method')!r}", flush=True)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def rpc_get_or_create(payload: dict, round_key: str) -> dict:
+    canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    key = _cache_key(canonical, round_key)
+    path, lock_path = _cache_paths(key)
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    with FileLock(lock_path, timeout=UPSTREAM_TIMEOUT + 10):
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        obj = _rpc_forward(payload)
+        _atomic_write_json(path, obj)
+        return obj
+
+
+@app.post("/rpc")
+def rpc_proxy():
+    body = request.get_json(silent=True) or {}
+    payload = body.get("payload")
+    round_key = str(body.get("round", "")).strip()
+    if not isinstance(payload, dict) or not round_key:
+        return jsonify({"error": "payload and round required"}), 400
+    try:
+        obj = rpc_get_or_create(payload, round_key)
+    except Exception as e:
+        print(f"[rpc] error: {e!r}", flush=True)
+        return jsonify({"error": str(e)}), 502
+    return app.response_class(
+        json.dumps(obj, separators=(",", ":"), sort_keys=True),
+        mimetype="application/json",
+    )
 
 
 @app.get("/health")

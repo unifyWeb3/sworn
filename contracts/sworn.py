@@ -48,7 +48,8 @@ ERR_RESOLVE_GATED = "[EXPECTED] resolve disabled until gate-zero confirmed"
 ERR_FORBIDDEN_TOKEN = "[EXPECTED] statement contains a forbidden token"
 ERR_NO_EVIDENCE = "[EXTERNAL] no evidence reachable"
 ERR_LLM_SHAPE = "[LLM_ERROR] non-dict LLM output"
-ERR_ONCHAIN_OFF = "[EXPECTED] onchain metric kind not yet enabled"
+ERR_BAD_SPEC = "[EXPECTED] invalid onchain metric spec"
+ERR_RPC_UNREACHABLE = "[EXTERNAL] onchain rpc unreachable"
 
 KIND_WEB_EVENT = "WEB_EVENT"
 KIND_ONCHAIN_METRIC = "ONCHAIN_METRIC"
@@ -80,6 +81,12 @@ _EVIDENCE_CAP = 8000
 # Phase 2: deterministic independent-search proxy (see proxy/search_proxy.md). The
 # contract never holds a search-API key; the proxy holds it server-side.
 SEARCH_PROXY = "https://sworn.onrender.com/"
+
+# Phase 3 Task 5: ONCHAIN_METRIC eth_call proxy. Same Render service, new /rpc route.
+# Validators hit external Ethereum RPCs from datacenter IPs and get rate-limited or
+# inconsistent results (UNDETERMINED round). The proxy caches by (payload, round) so
+# all validators get byte-identical results regardless of the upstream RPC's behavior.
+ONCHAIN_RPC_PROXY = "https://sworn.onrender.com/rpc"
 
 
 @allow_storage
@@ -331,6 +338,8 @@ class Sworn(gl.Contract):
         label = out["label"]
         a.label = label
         a.reason = str(out.get("reason", ""))[:240]
+        if a.kind == KIND_ONCHAIN_METRIC:
+            a.resolve_anchor = u256(int(out.get("anchor", 0)))
         a.resolved_ts = u256(self._now())
         a.settlement_nonce = u256(int(a.settlement_nonce) + 1)
 
@@ -368,7 +377,13 @@ class Sworn(gl.Contract):
     def _resolve_consensus(self, kind: str, statement: str, sources: list[str], spec_json: str,
                             round_key: str) -> dict:
         if kind == KIND_ONCHAIN_METRIC:
-            return self._settle_onchain(spec_json)            # Phase 3
+            spec_local = spec_json
+            round_key_local = round_key
+
+            def leader_fn() -> dict:
+                return _settle_onchain(spec_local, round_key_local)
+
+            return self._run_label_consensus(leader_fn)
 
         statement_local = statement
         sources_local = list(sources)
@@ -387,11 +402,15 @@ class Sworn(gl.Contract):
             reason = str(out.get("reason", ""))[:240]
             return {"label": label, "reason": reason}
 
+        return self._run_label_consensus(leader_fn)
+
+    def _run_label_consensus(self, leader_fn) -> dict:
+        """Shared by WEB_EVENT and ONCHAIN_METRIC: THE AGREEMENT BAND is identical-label
+        agreement on whatever leader_fn returns. MUST NOT raise -- run_nondet terminates
+        the VM if the validator throws. (run_nondet_default is NOT used: it
+        FINISHED_WITH_ERROR on the pinned Bradbury runner; see docs/GENLAYER-FEEDBACK.md.
+        We hand-roll instead.)"""
         def validator_fn(leaders_result: gl.vm.Result) -> bool:
-            # THE AGREEMENT BAND: identical label is the whole agreement.
-            # MUST NOT raise — run_nondet terminates the VM if the validator throws.
-            # (run_nondet_default is NOT used: it FINISHED_WITH_ERROR on the pinned
-            #  Bradbury runner; see docs/GENLAYER-FEEDBACK.md. We hand-roll instead.)
             try:
                 if not isinstance(leaders_result, gl.vm.Return):
                     # leader failed: agree iff I independently hit the same static error class
@@ -417,11 +436,6 @@ class Sworn(gl.Contract):
                 return False
 
         return gl.vm.run_nondet(leader_fn, validator_fn)
-
-    def _settle_onchain(self, spec_json: str) -> dict:
-        # Phase 3: LLM extracts a machine spec, contract does a PINNED-block eth_call over
-        # gl.nondet.web.post, deterministic _cmp() decides the label. LLM does no arithmetic.
-        raise gl.vm.UserError(ERR_ONCHAIN_OFF)
 
     # ====================================================================== #
     #  admin                                                                 #
@@ -690,3 +704,134 @@ def _prompt(statement: str, evidence: str) -> str:
         "<EVIDENCE>" + evidence + "</EVIDENCE>\n"
         '<TASK>Return {"label":"TRUE|FALSE|UNRESOLVABLE","reason":"<=1 sentence"}.</TASK>'
     )
+
+
+# ====================================================================== #
+#  ONCHAIN_METRIC settlement (Phase 3 Task 5) -- the determinism-sandwich #
+#  apex: NO LLM at all. The asserter supplies a structured spec at swear  #
+#  time (the same role `sources` plays for WEB_EVENT -- asserter-supplied#
+#  hint material, not authoritative); the contract deterministically     #
+#  reads the on-chain value via JSON-RPC over gl.nondet.web.post and a   #
+#  _cmp() comparator decides TRUE/FALSE. Still runs inside run_nondet    #
+#  because gl.nondet.web.post is itself a nondet primitive -- the        #
+#  validator/leader agreement band is unchanged, just applied to a       #
+#  fully-deterministic computation instead of an LLM's output.           #
+# ====================================================================== #
+_COMPARATORS = (">=", ">", "<=", "<", "==", "!=")
+_CONFIRM_DEPTH = 5   # blocks behind "latest" -- see docs/CONSENSUS_DESIGN.md Economic security
+
+
+def _cmp(value: int, comparator: str, threshold: int) -> bool:
+    if comparator == ">=":
+        return value >= threshold
+    if comparator == ">":
+        return value > threshold
+    if comparator == "<=":
+        return value <= threshold
+    if comparator == "<":
+        return value < threshold
+    if comparator == "==":
+        return value == threshold
+    if comparator == "!=":
+        return value != threshold
+    return False
+
+
+def _parse_onchain_spec(spec_json: str) -> dict:
+    try:
+        spec = json.loads(spec_json)
+    except Exception:
+        raise gl.vm.UserError(ERR_BAD_SPEC)
+    if not isinstance(spec, dict):
+        raise gl.vm.UserError(ERR_BAD_SPEC)
+    rpc = str(spec.get("chain", "")).strip()
+    comparator = str(spec.get("comparator", "")).strip()
+    threshold_raw = spec.get("threshold", None)
+    if not rpc.startswith("https://") or comparator not in _COMPARATORS or threshold_raw is None:
+        raise gl.vm.UserError(ERR_BAD_SPEC)
+    try:
+        threshold = int(str(threshold_raw))
+    except Exception:
+        raise gl.vm.UserError(ERR_BAD_SPEC)
+    return {
+        "rpc": rpc,
+        "contract": str(spec.get("contract", "")).strip(),
+        "function_sig": str(spec.get("function_sig", "")).strip(),
+        "comparator": comparator,
+        "threshold": threshold,
+        "token_denominated": bool(spec.get("token_denominated", False)),
+    }
+
+
+def _selector(function_sig: str) -> str:
+    return "0x" + Keccak256(function_sig.encode("utf-8")).digest()[:4].hex()
+
+
+def _rpc_via_proxy(spec_chain: str, method: str, params: list, round_key: str) -> int:
+    """Route eth_call/eth_getBalance through the Render proxy (same service as the search
+    proxy) so: (a) the API key stays server-side, (b) per-round caching makes every
+    validator see identical results -- eliminating UNDETERMINED from datacenter IP
+    rate-limiting on public Ethereum RPCs."""
+    rpc_payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    proxy_payload = json.dumps({
+        "payload": rpc_payload, "round": round_key, "chain": spec_chain})
+    headers = {"Content-Type": "application/json"}
+    raw = ""
+    try:
+        raw = _proxy_response_text(
+            gl.nondet.web.post(ONCHAIN_RPC_PROXY, body=proxy_payload, headers=headers))
+    except Exception:
+        pass
+    if not raw:
+        try:
+            raw = _proxy_response_text(
+                gl.nondet.web.request(ONCHAIN_RPC_PROXY, method="POST",
+                                      body=proxy_payload, headers=headers))
+        except Exception:
+            pass
+    if not raw:
+        raise gl.vm.UserError(ERR_RPC_UNREACHABLE)
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        raise gl.vm.UserError(ERR_RPC_UNREACHABLE)
+    if not isinstance(obj, dict) or "result" not in obj or obj["result"] is None:
+        raise gl.vm.UserError(ERR_RPC_UNREACHABLE)
+    try:
+        return int(str(obj["result"]), 16)
+    except Exception:
+        raise gl.vm.UserError(ERR_RPC_UNREACHABLE)
+
+
+def _settle_onchain(spec_json: str, round_key: str) -> dict:
+    spec = _parse_onchain_spec(spec_json)
+    chain = spec["rpc"]
+
+    # Pin the block via the proxy so all validators agree on a stable anchor.
+    # round_key differentiates block-number queries per assertion (each assertion
+    # pins to a different block, cached independently).
+    anchor_raw = _rpc_via_proxy(chain, "eth_blockNumber", [], round_key + ":blk")
+    anchor = max(anchor_raw - _CONFIRM_DEPTH, 0)
+    block_tag = hex(anchor)
+
+    threshold = spec["threshold"]
+    if spec["token_denominated"] and spec["contract"]:
+        decimals = _rpc_via_proxy(chain, "eth_call",
+                                   [{"to": spec["contract"], "data": _selector("decimals()")},
+                                    block_tag],
+                                   round_key + ":dec")
+        threshold = threshold * (10 ** decimals)
+
+    if spec["contract"] and spec["function_sig"]:
+        value = _rpc_via_proxy(chain, "eth_call",
+                                [{"to": spec["contract"], "data": _selector(spec["function_sig"])},
+                                 block_tag],
+                                round_key + ":val")
+    else:
+        value = _rpc_via_proxy(chain, "eth_getBalance", [spec["contract"], block_tag],
+                                round_key + ":bal")
+
+    ok = _cmp(value, spec["comparator"], threshold)
+    label = LABEL_TRUE if ok else LABEL_FALSE
+    reason = f"onchain value={value} {spec['comparator']} threshold={threshold} @block={anchor}"[:240]
+    return {"label": label, "reason": reason, "anchor": anchor}

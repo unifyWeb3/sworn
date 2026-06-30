@@ -5,6 +5,7 @@ Usage (project root, venv active):
   python scripts/sworn_smoke.py params
   python scripts/sworn_smoke.py setwindow 60                  # short challenge window for testing
   python scripts/sworn_smoke.py swear "Ethereum completed the Merge to proof-of-stake."
+  python scripts/sworn_smoke.py swear_onchain "<statement>" '<spec_json>'  # Phase 3 Task 5
   python scripts/sworn_smoke.py list
   python scripts/sworn_smoke.py get  <assertion_id>
   python scripts/sworn_smoke.py truth <assertion_id>
@@ -55,6 +56,21 @@ def main() -> int:
         sources = sys.argv[3:]
         tx = client.write_contract(address=A, function_name="swear",
                                    args=[statement, "WEB_EVENT", sources, "", ""],
+                                   value=BOND)
+        print("tx", tx, "->", poll(client, tx))
+        ids = raw_read(client, account, A, "list_assertions", [""])
+        print("assertion ids:", ids)
+        if ids:
+            newest = ids[-1]
+            print("newest:", newest)
+            print(raw_read(client, account, A, "get_assertion", [newest]))
+
+    elif cmd == "swear_onchain":
+        # Phase 3 Task 5: python sworn_smoke.py swear_onchain "<statement>" '<spec_json>'
+        statement = sys.argv[2]
+        spec_json = sys.argv[3]
+        tx = client.write_contract(address=A, function_name="swear",
+                                   args=[statement, "ONCHAIN_METRIC", [], spec_json, ""],
                                    value=BOND)
         print("tx", tx, "->", poll(client, tx))
         ids = raw_read(client, account, A, "list_assertions", [""])
