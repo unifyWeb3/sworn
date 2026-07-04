@@ -1,0 +1,91 @@
+# FRONTEND — integration decisions & Phase 0 record
+
+Phase 5 wires the Claude Design frontend (Landing + Console) to the live SWORN
+contract per the integration spec. This file records the load-bearing decisions
+and their verification, in the same spirit as `GENLAYER-FEEDBACK.md`.
+
+## Read transport: hand-rolled raw `gen_call` — zero dependencies (DECIDED, verified live)
+
+The browser read path does **not** use genlayer-js. `frontend/sworn-client.js`
+replicates the proven Python `scripts/_gl.py::raw_read` wire format directly:
+
+1. calldata object `{method, args}` → the GenLayer calldata codec
+   (ULEB128-tagged: 3-bit type tags for null/bool/int/bytes/str/arr/map —
+   mirrored from `genlayer_py/abi/calldata/{encoder,decoder,consts}.py`),
+2. `RLP([calldata_bytes, 0x00])` → hex,
+3. JSON-RPC `gen_call` `{type:"read", to, from, data, transaction_hash_variant}`,
+4. response hex → calldata-decode → plain JS object.
+
+**Verified live** (Node 18, `frontend/smoke_read.mjs`): `params()`,
+`list_assertions("")`, `get_assertion(id)` and `read_truth(id)` all round-trip
+against `0x8666…F3Cd` and return the exact object shapes the Python harness
+gets. Integers arrive as JS numbers when ≤ MAX_SAFE_INTEGER, `u256` money
+fields arrive as strings from the contract views (display-converted by
+`fmtGen`, 6 dp).
+
+Why not genlayer-js for reads: the Python SDK's `read_contract` is broken on
+Bradbury v0.18 (see GENLAYER-FEEDBACK.md) so the raw path was already the
+proven one; hand-rolling it removes the entire dependency/bundler surface —
+the console stays a static page with `<script type="module">`.
+
+**CORS: verified open.** `rpc-bradbury.genlayer.com` answers preflight with
+`access-control-allow-origin: *`, `allow-methods: HEAD,POST`,
+`allow-headers: Content-Type`. Browser reads work from any origin. Reads use
+`from: 0x000…000` — no wallet needed (the trustless-reads story).
+
+## Write transport: injected EIP-1193 wallet / MetaMask (DECIDED, spike pending user)
+
+Per the spec's stated preference (least new surface), writes go through
+`window.ethereum`: `ensureWallet()` requests accounts and adds/switches to
+Bradbury as a custom chain (id 4221 / `0x107d`, RPC above, GEN 18 dp), then
+`eth_sendTransaction` with the same `RLP([calldata, 0x00])` payload in `data`
+and the bond in `value`. Privy was considered and rejected for now: extra
+dependency + app id for no additional capability at this stage.
+
+## Runtime config: generated, never hardcoded
+
+`scripts/gen_frontend_config.py` writes `frontend/sworn-config.js` from
+`deploy/sworn.deployment.json`. Re-run after every redeploy (the address
+rotates). Components import `SWORN_CONFIG` and pass it to
+`configure()` — no address literals anywhere in the UI.
+
+## Files
+
+```
+frontend/
+  SWORN Landing.dc.html   marketing page (CTA → console; filename kept exactly
+                          as the landing references it, so the link just works)
+  SWORN Console.dc.html   the console (dc-runtime React; DCLogic component)
+  support.js              dc-runtime (renders the x-dc documents)
+  sworn-client.js         THE integration surface: reads/writes/polling/errors
+  sworn-config.js         GENERATED — contract address + endpoints
+  smoke_read.mjs          CI smoke: live read-only round-trip (node >= 18)
+  package.json            {"type":"module"} so Node can run the smoke
+  _ds/                    design system (tokens + component bundle)
+  assets/                 sworn-mark PNGs (bone mark used as stand-in for the
+                          ink variant — replace assets/sworn-mark-ink.png when
+                          the real espresso-on-light export exists)
+```
+
+## Local dev
+
+```bash
+cd frontend && python3 -m http.server 8090
+# open http://localhost:8090/SWORN%20Landing.dc.html
+# console directly: http://localhost:8090/SWORN%20Console.dc.html
+node smoke_read.mjs   # read-path CI smoke against the live contract
+```
+
+## Known constraints carried into Phases 1–5
+
+- `list_assertions` returns ids only → N+1 `get_assertion`, batched (cap 5),
+  fine at testnet scale.
+- No `effective_min_bond(addr)` view → preflight uses `params().min_bond`
+  + 25% buffer; `ERR_LOW_BOND` surfaced with guidance.
+- No events → activity is derived (recent settled + localStorage tx journal).
+- Resolve tx hash isn't stored on-chain → validator votes only for
+  session-initiated resolves.
+- Never trust a bare ACCEPTED: every write is followed by a verify-by-read
+  before the UI declares success (the documented Bradbury trap).
+- `claim_bond()` records a settlement intent; GEN arrives via the off-chain
+  relayer — every claim surface says so.

@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/colors.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/typography.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/effects.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/base.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/styles.css">
+<script src="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/_ds_bundle.js"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<style>
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--surface-base); color: var(--text-primary); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  * { box-sizing: border-box; }
+  a { color: inherit; text-decoration: none; }
+  ::selection { background: var(--clay-100); color: var(--ink-900); }
+  [data-reveal] { opacity: 0; transform: translateY(20px); transition: opacity .8s var(--ease-out), transform .8s var(--ease-out); }
+  [data-reveal].is-in { opacity: 1; transform: none; }
+  #nav { position: fixed; top: 0; left: 0; right: 0; z-index: 100; border-bottom: 1px solid transparent; transition: background .35s var(--ease-standard), border-color .35s, backdrop-filter .35s; }
+  #nav.is-solid { background: rgba(246,243,236,.82); backdrop-filter: saturate(120%) blur(16px); border-bottom: 1px solid var(--border-subtle); }
+  .nav-link { position: relative; color: var(--text-secondary); font-size: 14px; font-weight: 500; transition: color .2s var(--ease-standard); }
+  .nav-link:hover { color: var(--text-primary); }
+  .ledger { position: fixed; inset: 0; z-index: 0; pointer-events: none; background-image: linear-gradient(var(--ink-150) 1px, transparent 1px), linear-gradient(90deg, var(--ink-150) 1px, transparent 1px); background-size: 64px 64px; opacity: .32; -webkit-mask-image: radial-gradient(120% 90% at 50% 0%, #000 0%, transparent 62%); mask-image: radial-gradient(120% 90% at 50% 0%, #000 0%, transparent 62%); transition: opacity .4s; }
+  @keyframes swornPulse { 0%,100% { opacity: .35; } 50% { opacity: .9; } }
+  .vnode { animation: swornPulse 3.6s var(--ease-in-out) infinite; }
+  @media (prefers-reduced-motion: reduce) { [data-reveal] { opacity: 1; transform: none; } .vnode { animation: none; } }
+  @media (max-width: 900px) { .hide-md { display: none !important; } }
+</style>
+</helmet>
+
+<div id="page" style="position:relative;min-height:100vh;overflow-x:hidden">
+<div id="ledger" class="ledger"></div>
+
+<!-- ===================== NAV ===================== -->
+<nav id="nav">
+  <div style="max-width:1240px;margin:0 auto;padding:16px 32px;display:flex;align-items:center;justify-content:space-between;gap:24px">
+    <a href="#top" style="display:flex;align-items:center;gap:11px">
+      <img src="assets/sworn-mark-ink.png" alt="SWORN" style="width:30px;height:30px;object-fit:contain">
+      <span style="font-family:var(--font-serif);font-size:21px;letter-spacing:.14em;font-weight:500;color:var(--text-primary)">SWORN</span>
+    </a>
+    <div class="hide-md" style="display:flex;align-items:center;gap:34px">
+      <a href="#protocol" class="nav-link">Protocol</a>
+      <a href="#architecture" class="nav-link">Architecture</a>
+      <a href="#metrics" class="nav-link">Metrics</a>
+      <a href="#developers" class="nav-link">Developers</a>
+    </div>
+    <div style="display:flex;align-items:center;gap:16px">
+      <a href="#developers" class="nav-link hide-md">Docs</a>
+      <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="primary" href="SWORN Console.dc.html" hint-size="140px,36px">Launch console</x-import>
+    </div>
+  </div>
+</nav>
+
+<!-- ===================== HERO ===================== -->
+<header id="top" style="position:relative;z-index:1;padding:170px 32px 96px">
+  <div style="max-width:1240px;margin:0 auto;display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center">
+    <div>
+      <div data-reveal style="display:inline-flex;align-items:center;gap:9px;padding:6px 12px;border:1px solid var(--border-default);border-radius:999px;background:var(--surface-card);margin-bottom:28px">
+        <span style="width:6px;height:6px;border-radius:999px;background:var(--pine-500)"></span>
+        <span style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;color:var(--text-secondary);text-transform:uppercase">Bonded dispute layer · GenLayer</span>
+      </div>
+      <h1 data-reveal style="font-family:var(--font-serif);font-weight:400;font-size:66px;line-height:1.04;letter-spacing:-.03em;color:var(--text-primary);margin:0 0 26px;text-wrap:balance">Settle contested truth with skin in the game.</h1>
+      <p data-reveal style="font-size:19px;line-height:1.6;color:var(--text-secondary);max-width:520px;margin:0 0 20px">SWORN is the bonded dispute layer for Intelligent Contracts. Post a statement under bond — it stands as <span style="font-family:var(--font-mono);font-size:15px;color:var(--pine-600)">TRUE</span> for free through an optimistic window. Only a bonded challenge triggers consensus, and the loser is slashed.</p>
+      <p data-reveal style="font-family:var(--font-serif);font-style:italic;font-size:20px;line-height:1.5;color:var(--ink-700);border-left:2px solid var(--clay-400);padding-left:16px;margin:0 0 34px;max-width:500px">A sworn statement is true until consensus says otherwise.</p>
+      <div data-reveal style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <x-import component-from-global-scope="SGen_a65e11.Button" size="lg" variant="primary" href="#protocol" hint-size="180px,48px">See how it settles</x-import>
+        <x-import component-from-global-scope="SGen_a65e11.Button" size="lg" variant="outline" href="#developers" hint-size="150px,48px">Read the docs</x-import>
+      </div>
+      <div data-reveal style="display:flex;align-items:center;gap:10px;margin-top:30px;font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">
+        <span style="color:var(--text-faint)">Pinned contract</span>
+        <span style="color:var(--clay-600)">0x8666…F3Cd</span>
+        <span style="color:var(--ink-300)">·</span>
+        <span>Bradbury · chain 4221</span>
+      </div>
+    </div>
+
+    <!-- Topology visual -->
+    <div data-reveal style="position:relative;display:flex;justify-content:center;align-items:center;min-height:520px">
+      <svg viewBox="0 0 620 560" width="100%" style="max-width:580px;overflow:visible" fill="none">
+        <g stroke="var(--border-default)" stroke-width="1">
+          <polygon points="310,50 509,165 509,395 310,510 111,395 111,165" fill="none"></polygon>
+          <polygon points="310,130 440,205 440,355 310,430 180,355 180,205" fill="none" stroke="var(--border-subtle)"></polygon>
+        </g>
+        <g stroke="var(--ink-200)" stroke-width="1">
+          <line x1="310" y1="280" x2="310" y2="50"></line>
+          <line x1="310" y1="280" x2="509" y2="165"></line>
+          <line x1="310" y1="280" x2="509" y2="395"></line>
+          <line x1="310" y1="280" x2="310" y2="510"></line>
+          <line x1="310" y1="280" x2="111" y2="395"></line>
+          <line x1="310" y1="280" x2="111" y2="165"></line>
+        </g>
+        <g>
+          <circle class="vnode" cx="310" cy="50" r="7" fill="var(--pine-500)" style="animation-delay:0s"></circle>
+          <circle class="vnode" cx="509" cy="165" r="7" fill="var(--pine-500)" style="animation-delay:.5s"></circle>
+          <circle class="vnode" cx="509" cy="395" r="7" fill="var(--slate-500)" style="animation-delay:1s"></circle>
+          <circle class="vnode" cx="310" cy="510" r="7" fill="var(--pine-500)" style="animation-delay:1.5s"></circle>
+          <circle class="vnode" cx="111" cy="395" r="7" fill="var(--brick-500)" style="animation-delay:2s"></circle>
+          <circle class="vnode" cx="111" cy="165" r="7" fill="var(--pine-500)" style="animation-delay:2.5s"></circle>
+        </g>
+        <circle cx="310" cy="280" r="96" fill="var(--surface-card)" stroke="var(--border-default)" stroke-width="1"></circle>
+      </svg>
+      <img src="assets/sworn-mark-ink.png" alt="" style="position:absolute;width:118px;height:118px;object-fit:contain;left:50%;top:50%;transform:translate(-50%,-50%)">
+      <div style="position:absolute;left:76%;top:20%;display:flex;align-items:center;gap:6px;padding:5px 9px;background:var(--pine-50);border:1px solid var(--pine-100);border-radius:6px;font-family:var(--font-mono);font-size:11px;color:var(--pine-600)"><span style="width:5px;height:5px;border-radius:9px;background:var(--pine-500)"></span>TRUE</div>
+      <div style="position:absolute;left:2%;top:66%;display:flex;align-items:center;gap:6px;padding:5px 9px;background:var(--brick-50);border:1px solid var(--brick-100);border-radius:6px;font-family:var(--font-mono);font-size:11px;color:var(--brick-600)"><span style="width:5px;height:5px;border-radius:9px;background:var(--brick-500)"></span>FALSE</div>
+      <div style="position:absolute;left:70%;top:70%;padding:5px 9px;background:var(--surface-raised);border:1px solid var(--border-default);border-radius:6px;font-family:var(--font-mono);font-size:11px;color:var(--text-secondary)">bond · 0.039</div>
+    </div>
+  </div>
+
+  <!-- lifecycle ticker under hero -->
+  <div data-reveal style="max-width:1240px;margin:76px auto 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:28px;border-top:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:13px;color:var(--text-muted)">
+    <span style="color:var(--text-primary)">swear</span><span style="color:var(--ink-300)">→</span>
+    <span>optimistic window</span><span style="color:var(--ink-300)">→</span>
+    <span>bonded challenge</span><span style="color:var(--ink-300)">→</span>
+    <span>consensus</span><span style="color:var(--ink-300)">→</span>
+    <span style="color:var(--brick-600)">slash</span><span style="color:var(--ink-300)">→</span>
+    <span style="color:var(--pine-600)">read_truth()</span>
+  </div>
+</header>
+
+<!-- ===================== TRUST PRIMITIVE / LIFECYCLE ===================== -->
+<section id="protocol" style="position:relative;z-index:1;padding:104px 32px;border-top:1px solid var(--border-subtle);background:var(--surface-base)">
+  <div style="max-width:1240px;margin:0 auto">
+    <div data-reveal style="max-width:640px;margin-bottom:56px">
+      <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--clay-600);margin-bottom:16px">The trust primitive</div>
+      <h2 style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.12;margin:0 0 18px;color:var(--text-primary)">How a claim settles</h2>
+      <p style="font-size:18px;line-height:1.6;color:var(--text-secondary);margin:0">Nothing settles on the asserter's word alone, and nothing settles on the LLM's word alone. A label only matters once a bonded challenger has put their own money where their disagreement is.</p>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:0;border:1px solid var(--border-default);border-radius:14px;overflow:hidden;background:var(--surface-card)">
+      <div data-reveal style="padding:26px 22px;border-right:1px solid var(--border-subtle);transition-delay:0s">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-faint);margin-bottom:16px">01</div>
+        <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:var(--text-primary)">swear</div>
+        <p style="font-size:13.5px;line-height:1.5;color:var(--text-secondary);margin:0">A contract posts a statement and custodies native GEN as bond.</p>
+      </div>
+      <div data-reveal style="padding:26px 22px;border-right:1px solid var(--border-subtle);transition-delay:.08s">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-faint);margin-bottom:16px">02</div>
+        <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:var(--text-primary)">optimistic window</div>
+        <p style="font-size:13.5px;line-height:1.5;color:var(--text-secondary);margin:0">It stands as <span style="font-family:var(--font-mono);font-size:12px;color:var(--pine-600)">TRUE</span> for free — zero LLM calls.</p>
+      </div>
+      <div data-reveal style="padding:26px 22px;border-right:1px solid var(--border-subtle);transition-delay:.16s">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-faint);margin-bottom:16px">03</div>
+        <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:var(--text-primary)">bonded challenge</div>
+        <p style="font-size:13.5px;line-height:1.5;color:var(--text-secondary);margin:0">A challenger stakes their own GEN to dispute the claim.</p>
+      </div>
+      <div data-reveal style="padding:26px 22px;border-right:1px solid var(--border-subtle);transition-delay:.24s">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-faint);margin-bottom:16px">04</div>
+        <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:var(--text-primary)">consensus</div>
+        <p style="font-size:13.5px;line-height:1.5;color:var(--text-secondary);margin:0">Validators run exactly one round and converge on a label.</p>
+      </div>
+      <div data-reveal style="padding:26px 22px;border-right:1px solid var(--border-subtle);transition-delay:.32s;background:var(--brick-50)">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--brick-500);margin-bottom:16px">05</div>
+        <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:var(--brick-600)">slash the loser</div>
+        <p style="font-size:13.5px;line-height:1.5;color:var(--ink-700);margin:0">The loser's bond is slashed; the protocol keeps a fee.</p>
+      </div>
+      <div data-reveal style="padding:26px 22px;transition-delay:.4s;background:var(--pine-50)">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--pine-500);margin-bottom:16px">06</div>
+        <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:var(--pine-600)">read_truth()</div>
+        <p style="font-size:13.5px;line-height:1.5;color:var(--ink-700);margin:0">Consumers read the settled fact to gate escrow, mint or payout.</p>
+      </div>
+    </div>
+
+    <!-- economics band -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:32px;margin-top:36px;align-items:stretch">
+      <div data-reveal style="padding:34px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+        <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--bronze-600);margin-bottom:14px">The economics are the product</div>
+        <h3 style="font-size:24px;font-weight:600;letter-spacing:-.01em;margin:0 0 14px;color:var(--text-primary)">Proven live, by balance-delta</h3>
+        <p style="font-size:15.5px;line-height:1.62;color:var(--text-secondary);margin:0 0 20px">An unchallenged claim costs zero LLM calls; a challenged one costs exactly one consensus round, paid for by the loser's bond. Payout delivery is proven by on-chain balance-delta — not just an <span style="font-family:var(--font-mono);font-size:13px;color:var(--text-primary)">ACCEPTED</span> poll.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="true" hint-size="90px,30px"></x-import>
+          <x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="false" hint-size="90px,30px"></x-import>
+          <x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="unresolvable" hint-size="130px,30px"></x-import>
+        </div>
+      </div>
+      <div data-reveal style="transition-delay:.1s">
+        <x-import component-from-global-scope="SGen_a65e11.EconomicSettlement" dc-props="{{ settlement }}" hint-size="100%,320px"></x-import>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== WHY SWORN ===================== -->
+<section style="position:relative;z-index:1;padding:104px 32px;border-top:1px solid var(--border-subtle)">
+  <div style="max-width:1240px;margin:0 auto">
+    <div data-reveal style="max-width:640px;margin-bottom:52px">
+      <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--clay-600);margin-bottom:16px">Why SWORN</div>
+      <h2 style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.12;margin:0;color:var(--text-primary)">Adjudication, not resolution</h2>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:28px">
+      <div data-reveal style="padding:32px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+        <div style="width:44px;height:44px;border-radius:10px;background:var(--pine-50);border:1px solid var(--pine-100);display:flex;align-items:center;justify-content:center;color:var(--pine-600);margin-bottom:22px"><i data-lucide="shield-check" style="width:22px;height:22px"></i></div>
+        <h3 style="font-size:19px;font-weight:600;margin:0 0 12px;color:var(--text-primary)">Bonded consensus</h3>
+        <p style="font-size:15px;line-height:1.62;color:var(--text-secondary);margin:0">Consensus only runs when a challenger has money at risk. An unchallenged claim settles for free; there is no equivalent of "free unless contested" in a conventional oracle.</p>
+      </div>
+      <div data-reveal style="padding:32px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);transition-delay:.1s">
+        <div style="width:44px;height:44px;border-radius:10px;background:var(--clay-50);border:1px solid var(--clay-100);display:flex;align-items:center;justify-content:center;color:var(--clay-600);margin-bottom:22px"><i data-lucide="gavel" style="width:22px;height:22px"></i></div>
+        <h3 style="font-size:19px;font-weight:600;margin:0 0 12px;color:var(--text-primary)">No trusted resolver</h3>
+        <p style="font-size:15px;line-height:1.62;color:var(--text-secondary);margin:0">An off-chain server deciding truth is the captured-oracle problem SWORN exists to kill. The verdict — who won, by how much, what the protocol keeps — is entirely trustless and on-chain.</p>
+      </div>
+      <div data-reveal style="padding:32px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);transition-delay:.2s">
+        <div style="width:44px;height:44px;border-radius:10px;background:var(--slate-50);border:1px solid var(--slate-100);display:flex;align-items:center;justify-content:center;color:var(--slate-600);margin-bottom:22px"><i data-lucide="git-branch" style="width:22px;height:22px"></i></div>
+        <h3 style="font-size:19px;font-weight:600;margin:0 0 12px;color:var(--text-primary)">Composable contracts</h3>
+        <p style="font-size:15px;line-height:1.62;color:var(--text-secondary);margin:0">Any contract reads the settled fact via <span style="font-family:var(--font-mono);font-size:13px;color:var(--clay-600)">read_truth()</span>. A real escrow releases on <span style="font-family:var(--font-mono);font-size:13px;color:var(--pine-600)">TRUE</span> and refuses anything else — proven live both ways.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== ARCHITECTURE ===================== -->
+<section id="architecture" style="position:relative;z-index:1;padding:104px 32px;border-top:1px solid var(--border-subtle);background:var(--surface-sunken)">
+  <div style="max-width:1240px;margin:0 auto">
+    <div data-reveal style="max-width:640px;margin-bottom:52px">
+      <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--clay-600);margin-bottom:16px">Protocol architecture</div>
+      <h2 style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.12;margin:0 0 18px;color:var(--text-primary)">Infrastructure, not an application</h2>
+      <p style="font-size:18px;line-height:1.6;color:var(--text-secondary);margin:0">Asserters and challengers post bonds. Only a contested claim pulls in evidence and validators. The verdict settles on-chain, and consumer contracts read it.</p>
+    </div>
+    <div data-reveal style="border:1px solid var(--border-default);border-radius:16px;background:var(--surface-card);padding:32px;overflow:hidden">
+      <svg viewBox="0 0 980 460" width="100%" style="min-width:760px" fill="none" font-family="var(--font-sans)">
+        <defs>
+          <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="none" stroke="var(--ink-400)" stroke-width="1.2"></path></marker>
+        </defs>
+        <!-- left actors -->
+        <g>
+          <rect x="24" y="80" width="176" height="70" rx="10" fill="var(--surface-raised)" stroke="var(--border-default)"></rect>
+          <text x="112" y="110" text-anchor="middle" fill="var(--text-primary)" font-size="15" font-weight="600">Asserter</text>
+          <text x="112" y="131" text-anchor="middle" fill="var(--text-muted)" font-size="12" font-family="var(--font-mono)">posts under bond</text>
+          <rect x="24" y="300" width="176" height="70" rx="10" fill="var(--surface-raised)" stroke="var(--border-default)"></rect>
+          <text x="112" y="330" text-anchor="middle" fill="var(--text-primary)" font-size="15" font-weight="600">Challenger</text>
+          <text x="112" y="351" text-anchor="middle" fill="var(--text-muted)" font-size="12" font-family="var(--font-mono)">stakes to dispute</text>
+        </g>
+        <!-- edges to core -->
+        <g stroke="var(--ink-300)" stroke-width="1.4" marker-end="url(#ah)">
+          <path d="M200,115 C270,115 300,175 348,190"></path>
+          <path d="M200,335 C270,335 300,275 348,262"></path>
+        </g>
+        <text x="266" y="150" fill="var(--bronze-600)" font-size="11.5" font-family="var(--font-mono)">swear</text>
+        <text x="256" y="312" fill="var(--bronze-600)" font-size="11.5" font-family="var(--font-mono)">challenge</text>
+        <!-- core -->
+        <rect x="350" y="120" width="280" height="212" rx="14" fill="var(--surface-inverse)" stroke="var(--ink-800)"></rect>
+        <text x="376" y="158" fill="var(--ink-150)" font-size="16" font-weight="600">SWORN</text>
+        <text x="376" y="178" fill="var(--ink-400)" font-size="12" font-family="var(--font-mono)">Intelligent Contract</text>
+        <line x1="376" y1="194" x2="604" y2="194" stroke="var(--ink-800)"></line>
+        <text x="376" y="224" fill="var(--ink-200)" font-size="13" font-family="var(--font-mono)">custody · GEN bonds</text>
+        <text x="376" y="250" fill="var(--ink-200)" font-size="13" font-family="var(--font-mono)">optimistic window</text>
+        <text x="376" y="276" fill="var(--ink-200)" font-size="13" font-family="var(--font-mono)">consensus round</text>
+        <text x="376" y="302" fill="var(--brick-400)" font-size="13" font-family="var(--font-mono)">slash · fee</text>
+        <!-- evidence + validators feeding core -->
+        <g>
+          <rect x="350" y="386" width="132" height="52" rx="10" fill="var(--surface-raised)" stroke="var(--border-default)"></rect>
+          <text x="416" y="410" text-anchor="middle" fill="var(--text-primary)" font-size="13" font-weight="600">Evidence</text>
+          <text x="416" y="427" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">web · onchain</text>
+          <rect x="498" y="386" width="132" height="52" rx="10" fill="var(--surface-raised)" stroke="var(--border-default)"></rect>
+          <text x="564" y="410" text-anchor="middle" fill="var(--text-primary)" font-size="13" font-weight="600">Validators</text>
+          <text x="564" y="427" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">converge · band</text>
+        </g>
+        <g stroke="var(--ink-300)" stroke-width="1.4" marker-end="url(#ah)">
+          <path d="M416,386 L416,338"></path>
+          <path d="M564,386 L564,338"></path>
+        </g>
+        <text x="600" y="366" fill="var(--slate-600)" font-size="11" font-family="var(--font-mono)">resolve()</text>
+        <!-- right outputs -->
+        <g stroke="var(--ink-300)" stroke-width="1.4" marker-end="url(#ah)">
+          <path d="M630,175 C700,175 720,120 776,118"></path>
+          <path d="M630,278 C700,278 720,318 776,320"></path>
+        </g>
+        <text x="694" y="140" fill="var(--pine-600)" font-size="11.5" font-family="var(--font-mono)">settle</text>
+        <text x="686" y="300" fill="var(--pine-600)" font-size="11.5" font-family="var(--font-mono)">read_truth()</text>
+        <rect x="778" y="80" width="178" height="74" rx="10" fill="var(--pine-50)" stroke="var(--pine-100)"></rect>
+        <text x="867" y="110" text-anchor="middle" fill="var(--pine-600)" font-size="15" font-weight="600">Settlement</text>
+        <text x="867" y="131" text-anchor="middle" fill="var(--pine-600)" font-size="11.5" font-family="var(--font-mono)">pay · slash · fee</text>
+        <rect x="778" y="286" width="178" height="86" rx="10" fill="var(--surface-raised)" stroke="var(--border-default)"></rect>
+        <text x="867" y="316" text-anchor="middle" fill="var(--text-primary)" font-size="15" font-weight="600">Consumer contracts</text>
+        <text x="867" y="337" text-anchor="middle" fill="var(--text-muted)" font-size="11.5" font-family="var(--font-mono)">escrow · mint · payout</text>
+        <text x="867" y="356" text-anchor="middle" fill="var(--pine-600)" font-size="11.5" font-family="var(--font-mono)">RELEASED / REFUNDED</text>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== READ_TRUTH COMPOSABILITY ===================== -->
+<section style="position:relative;z-index:1;padding:104px 32px;border-top:1px solid var(--border-subtle)">
+  <div style="max-width:1240px;margin:0 auto;display:grid;grid-template-columns:.9fr 1.1fr;gap:56px;align-items:center">
+    <div data-reveal>
+      <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--clay-600);margin-bottom:16px">Intelligent Contract flow</div>
+      <h2 style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.12;margin:0 0 18px;color:var(--text-primary)">Other contracts read the settled fact</h2>
+      <p style="font-size:17px;line-height:1.64;color:var(--text-secondary);margin:0 0 20px">A consumer escrow gates its own release on <span style="font-family:var(--font-mono);font-size:14px;color:var(--clay-600)">read_truth()</span>, and correctly refuses to release on anything but a confirmed <span style="font-family:var(--font-mono);font-size:14px;color:var(--pine-600)">TRUE</span> — proven live both ways.</p>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div style="display:flex;align-items:center;gap:12px"><i data-lucide="check" style="width:18px;height:18px;color:var(--pine-600)"></i><span style="font-size:15px;color:var(--text-secondary)"><span style="font-family:var(--font-mono);font-size:13px;color:var(--pine-600)">TRUE</span> claim → escrow <span style="font-family:var(--font-mono);font-size:13px;color:var(--text-primary)">RELEASED</span></span></div>
+        <div style="display:flex;align-items:center;gap:12px"><i data-lucide="x" style="width:18px;height:18px;color:var(--brick-600)"></i><span style="font-size:15px;color:var(--text-secondary)"><span style="font-family:var(--font-mono);font-size:13px;color:var(--brick-600)">FALSE</span> claim → escrow <span style="font-family:var(--font-mono);font-size:13px;color:var(--text-primary)">REFUNDED</span></span></div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div data-reveal>
+        <x-import component-from-global-scope="SGen_a65e11.ReadTruthBlock" assertion-id="0x8666…F3Cd" result="true" file="consumer_escrow.py" hint-size="100%,220px"></x-import>
+      </div>
+      <div data-reveal style="transition-delay:.1s">
+        <x-import component-from-global-scope="SGen_a65e11.ReadTruthBlock" assertion-id="0x41c9…7Ae2" result="false" file="consumer_escrow.py" hint-size="100%,220px"></x-import>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== METRICS ===================== -->
+<section id="metrics" style="position:relative;z-index:1;padding:104px 32px;border-top:1px solid var(--border-subtle);background:var(--surface-sunken)">
+  <div style="max-width:1240px;margin:0 auto">
+    <div data-reveal style="max-width:680px;margin-bottom:48px">
+      <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--clay-600);margin-bottom:16px">Protocol metrics</div>
+      <h2 style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.12;margin:0 0 18px;color:var(--text-primary)">Measured, not asserted</h2>
+      <p style="font-size:17px;line-height:1.62;color:var(--text-secondary);margin:0">A 15-item graded-difficulty corpus, run live against a deployed contract across decisive, medium and ambiguous tiers.</p>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px">
+      <div data-reveal style="padding:28px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Finalization rate" value="100" unit="%" caption="Across all three difficulty tiers" hint-size="100%,120px"></x-import></div>
+      <div data-reveal style="padding:28px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card);transition-delay:.06s"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Validator agreement" value="100" unit="%" caption="Independently verified outcome" hint-size="100%,120px"></x-import></div>
+      <div data-reveal style="padding:28px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card);transition-delay:.12s"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Consensus rounds" value="1" unit="round" caption="Per challenged claim, paid by the loser" hint-size="100%,120px"></x-import></div>
+      <div data-reveal style="padding:28px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="LLM cost, unchallenged" value="0" unit="calls" caption="A claim stands as TRUE for free" hint-size="100%,120px"></x-import></div>
+      <div data-reveal style="padding:28px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card);transition-delay:.06s"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Corpus items" value="15" unit="claims" caption="Decisive · medium · ambiguous" hint-size="100%,120px"></x-import></div>
+      <div data-reveal style="padding:28px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card);transition-delay:.12s"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Difficulty tiers" value="3" unit="tiers" caption="Ambiguous claims land UNRESOLVABLE" hint-size="100%,120px"></x-import></div>
+    </div>
+    <p data-reveal style="margin:28px 0 0;font-size:14px;line-height:1.6;color:var(--text-muted);max-width:720px"><span style="font-family:var(--font-mono);font-size:12.5px;color:var(--ink-700)">100%</span> is the eventual, independently-verified outcome, not a clean one-shot — getting there required retrying past real Bradbury-testnet infra issues, none of them evidence- or prompt-correctness bugs.</p>
+  </div>
+</section>
+
+<!-- ===================== DEVELOPERS ===================== -->
+<section id="developers" class="theme-dark" style="position:relative;z-index:1;padding:104px 32px;background:var(--surface-base);border-top:1px solid var(--ink-800)">
+  <div style="max-width:1240px;margin:0 auto;display:grid;grid-template-columns:.85fr 1.15fr;gap:56px;align-items:center">
+    <div data-reveal>
+      <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--clay-300);margin-bottom:16px">Developer experience</div>
+      <h2 style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.12;margin:0 0 18px;color:var(--text-primary)">Four verbs. One settled truth.</h2>
+      <p style="font-size:17px;line-height:1.64;color:var(--text-secondary);margin:0 0 28px">Swear a statement, challenge one, let consensus resolve it, and read the verdict from any contract. The verdict is trustless and on-chain; composing on it is a single call.</p>
+      <div style="display:flex;flex-direction:column;gap:2px;font-family:var(--font-mono);font-size:13px">
+        <div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--divider)"><span style="color:var(--clay-300);width:112px">swear()</span><span style="color:var(--text-secondary)">post under bond</span></div>
+        <div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--divider)"><span style="color:var(--clay-300);width:112px">challenge()</span><span style="color:var(--text-secondary)">stake to dispute</span></div>
+        <div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--divider)"><span style="color:var(--clay-300);width:112px">resolve()</span><span style="color:var(--text-secondary)">converge on a label</span></div>
+        <div style="display:flex;gap:12px;padding:10px 0"><span style="color:var(--clay-300);width:112px">read_truth()</span><span style="color:var(--text-secondary)">gate your own logic</span></div>
+      </div>
+    </div>
+    <div data-reveal style="transition-delay:.1s;border:1px solid var(--ink-800);border-radius:14px;background:var(--surface-card);overflow:hidden;box-shadow:var(--shadow-lg)">
+      <div style="display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--ink-800);background:var(--surface-sunken)">
+        <span style="width:11px;height:11px;border-radius:9px;background:var(--brick-400)"></span>
+        <span style="width:11px;height:11px;border-radius:9px;background:var(--ochre-400)"></span>
+        <span style="width:11px;height:11px;border-radius:9px;background:var(--pine-400)"></span>
+        <span style="margin-left:10px;font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">consumer_escrow.py</span>
+      </div>
+      <pre style="margin:0;padding:26px 24px;font-family:var(--font-mono);font-size:13.5px;line-height:1.85;color:var(--text-secondary);overflow-x:auto"><span style="color:var(--ink-500)"># swear a statement under bond</span>
+sworn.<span style="color:var(--clay-300)">swear</span>(
+    statement=<span style="color:var(--pine-400)">"ETH/USD exceeded 4000 at block 4221908"</span>,
+    bond=to_wei(<span style="color:var(--pine-400)">"0.039"</span>),
+)
+
+<span style="color:var(--ink-500)"># anyone can bond a challenge in the window</span>
+sworn.<span style="color:var(--clay-300)">challenge</span>(assertion_id, bond=to_wei(<span style="color:var(--pine-400)">"0.039"</span>))
+
+<span style="color:var(--ink-500)"># a challenge triggers exactly one round</span>
+sworn.<span style="color:var(--clay-300)">resolve</span>(assertion_id)  <span style="color:var(--ink-500)"># TRUE | FALSE | UNRESOLVABLE</span>
+
+<span style="color:var(--ink-500)"># compose on the settled fact</span>
+<span style="color:var(--ochre-400)">if</span> sworn.<span style="color:var(--clay-300)">read_truth</span>(assertion_id) == <span style="color:var(--pine-400)">TRUE</span>:
+    escrow.<span style="color:var(--clay-300)">release</span>(payee)   <span style="color:var(--ink-500)"># else REFUNDED</span></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== CTA + FOOTER ===================== -->
+<section style="position:relative;z-index:1;padding:112px 32px 40px;border-top:1px solid var(--border-subtle);background:var(--surface-base)">
+  <div style="max-width:900px;margin:0 auto 96px;text-align:center">
+    <div data-reveal>
+      <img src="assets/sworn-mark-ink.png" alt="" style="width:56px;height:56px;object-fit:contain;margin-bottom:24px">
+      <h2 style="font-family:var(--font-serif);font-weight:400;font-size:46px;line-height:1.1;letter-spacing:-.025em;margin:0 0 20px;color:var(--text-primary);text-wrap:balance">Build on truth that has money behind it.</h2>
+      <p style="font-size:18px;line-height:1.6;color:var(--text-secondary);max-width:560px;margin:0 auto 32px">No trusted resolver. No settlement without consensus. Just bonded assertions and an on-chain verdict any contract can read.</p>
+      <div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap">
+        <x-import component-from-global-scope="SGen_a65e11.Button" size="lg" variant="accent" href="#developers" hint-size="170px,48px">Start building</x-import>
+        <x-import component-from-global-scope="SGen_a65e11.Button" size="lg" variant="outline" href="SWORN Console.dc.html" hint-size="160px,48px">Launch console</x-import>
+      </div>
+    </div>
+  </div>
+
+  <footer style="max-width:1240px;margin:0 auto;padding-top:44px;border-top:1px solid var(--border-subtle)">
+    <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:36px;margin-bottom:48px">
+      <div>
+        <div style="display:flex;align-items:center;gap:11px;margin-bottom:16px">
+          <img src="assets/sworn-mark-ink.png" alt="SWORN" style="width:26px;height:26px;object-fit:contain">
+          <span style="font-family:var(--font-serif);font-size:19px;letter-spacing:.14em;font-weight:500">SWORN</span>
+        </div>
+        <p style="font-family:var(--font-serif);font-style:italic;font-size:15px;line-height:1.5;color:var(--text-muted);max-width:280px;margin:0">A sworn statement is true until consensus says otherwise.</p>
+      </div>
+      <div>
+        <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);margin-bottom:16px">Protocol</div>
+        <div style="display:flex;flex-direction:column;gap:11px;font-size:14px;color:var(--text-secondary)"><a href="#protocol" class="nav-link">How it settles</a><a href="#architecture" class="nav-link">Architecture</a><a href="#metrics" class="nav-link">Metrics</a></div>
+      </div>
+      <div>
+        <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);margin-bottom:16px">Developers</div>
+        <div style="display:flex;flex-direction:column;gap:11px;font-size:14px;color:var(--text-secondary)"><a href="#developers" class="nav-link">read_truth()</a><a href="#developers" class="nav-link">Build guide</a><a href="#developers" class="nav-link">Consensus design</a></div>
+      </div>
+      <div>
+        <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);margin-bottom:16px">Network</div>
+        <div style="display:flex;flex-direction:column;gap:11px;font-size:14px;color:var(--text-secondary)"><a href="#" class="nav-link">Bradbury explorer</a><a href="#" class="nav-link">GenLayer</a><a href="#" class="nav-link">Status</a></div>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding-top:24px;border-top:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">
+      <span>0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd</span>
+      <span>Bradbury · chain 4221</span>
+    </div>
+  </footer>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1280,&quot;height&quot;:900},&quot;accent&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#A5623F&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;options&quot;:[&quot;#A5623F&quot;,&quot;#8C6A34&quot;,&quot;#4A6785&quot;,&quot;#4F7355&quot;],&quot;section&quot;:&quot;Brand&quot;},&quot;ledger&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Background&quot;},&quot;reveal&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Motion&quot;}}">
+class Component extends DCLogic {
+  componentDidMount() {
+    this.applyTweaks();
+    this.initScroll();
+    this.initReveal();
+    this.icons();
+  }
+  componentDidUpdate() {
+    this.applyTweaks();
+    this.icons();
+  }
+  icons() {
+    setTimeout(() => { try { window.lucide && window.lucide.createIcons(); } catch (e) {} }, 40);
+  }
+  applyTweaks() {
+    const page = document.getElementById('page');
+    if (page) {
+      const accent = this.props.accent || '#A5623F';
+      page.style.setProperty('--accent', accent);
+    }
+    const g = document.getElementById('ledger');
+    if (g) g.style.opacity = (this.props.ledger === false) ? '0' : '';
+  }
+  initScroll() {
+    const nav = document.getElementById('nav');
+    if (!nav) return;
+    const onScroll = () => {
+      if (window.scrollY > 24) nav.classList.add('is-solid');
+      else nav.classList.remove('is-solid');
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
+  initReveal() {
+    const els = Array.from(document.querySelectorAll('[data-reveal]'));
+    if (this.props.reveal === false || !('IntersectionObserver' in window)) {
+      els.forEach(el => el.classList.add('is-in'));
+      return;
+    }
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); } });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.06 });
+    els.forEach(el => io.observe(el));
+    // Fail-open: never let the reveal animation gate whether content is visible.
+    setTimeout(() => { els.forEach(el => el.classList.add('is-in')); }, 1400);
+  }
+  renderVals() {
+    return {
+      settlement: {
+        winner: '0xAB12…c4',
+        loser: '0xEF56…b1',
+        winnerDelta: '0.039000',
+        loserDelta: '0.039003',
+        slashed: '0.039000',
+        protocolFee: '0.000003'
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

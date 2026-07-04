@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/colors.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/typography.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/effects.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/base.css">
+<link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/styles.css">
+<script src="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/_ds_bundle.js"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<style>
+  body { margin:0; background:var(--surface-base); }
+  * { box-sizing:border-box; }
+  ::selection { background: var(--clay-100); color: var(--ink-900); }
+  .con-scroll::-webkit-scrollbar { width:10px; height:10px; }
+  .con-scroll::-webkit-scrollbar-thumb { background:var(--ink-200); border-radius:8px; border:3px solid var(--surface-base); }
+  .grid4 { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; }
+  @media(max-width:1180px){ .grid4{ grid-template-columns:repeat(2,1fr) } }
+  @media(max-width:640px){ .grid4{ grid-template-columns:1fr } }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+  @media(max-width:900px){ .grid3{ grid-template-columns:1fr } }
+  .twocol { display:grid; grid-template-columns:1.18fr .92fr; gap:20px; align-items:start; }
+  @media(max-width:1040px){ .twocol{ grid-template-columns:1fr } }
+  .split { display:grid; grid-template-columns:1.3fr 1fr; gap:22px; align-items:start; }
+  @media(max-width:960px){ .split{ grid-template-columns:1fr } }
+  .sidebar { display:flex; }
+  .mobilebar { display:none; }
+  @media(max-width:900px){ .sidebar{ display:none } .mobilebar{ display:flex } }
+  @keyframes conFade { from{ opacity:0; transform:translateY(8px) } to{ opacity:1; transform:none } }
+  .screen { animation: conFade .34s cubic-bezier(0.2,0,0,1); }
+  @keyframes toastIn { from{ opacity:0; transform:translateY(12px) } to{ opacity:1; transform:none } }
+  @keyframes scrimIn { from{ opacity:0 } to{ opacity:1 } }
+  @keyframes modalIn { from{ opacity:0; transform:translateY(14px) scale(.98) } to{ opacity:1; transform:none } }
+  @media(prefers-reduced-motion:reduce){ .screen,.toast,.scrim,.modal{ animation:none !important } }
+</style>
+</helmet>
+
+<div id="app" style="height:100vh;display:flex;flex-direction:column;background:var(--surface-base);color:var(--text-primary);font-family:var(--font-sans);overflow:hidden">
+
+  <!-- ===================== NAVBAR ===================== -->
+  <header style="height:60px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:0 22px;border-bottom:1px solid var(--border-subtle);background:rgba(246,243,236,.86);backdrop-filter:saturate(120%) blur(14px);z-index:20">
+    <div style="display:flex;align-items:center;gap:22px;min-width:0">
+      <button onClick="{{ goHome }}" style="display:flex;align-items:center;gap:10px;background:none;border:none;cursor:pointer;padding:0">
+        <img src="assets/sworn-mark-ink.png" alt="SWORN" style="width:26px;height:26px;object-fit:contain">
+        <span style="font-family:var(--font-serif);font-size:19px;letter-spacing:.15em;font-weight:500;color:var(--text-primary)">SWORN</span>
+      </button>
+      <span style="display:flex;align-items:center;gap:7px;padding:4px 10px;border:1px solid var(--border-default);border-radius:999px;background:var(--surface-card)">
+        <span style="width:6px;height:6px;border-radius:9px;background:var(--pine-500)"></span>
+        <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary)">Bradbury · 4221</span>
+      </span>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px">
+      <div style="display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);min-width:220px;color:var(--text-muted)" class="hidenar">
+        <i data-lucide="search" style="width:15px;height:15px"></i>
+        <span style="font-size:13px">Search assertion, address…</span>
+        <span style="margin-left:auto;font-family:var(--font-mono);font-size:11px;color:var(--text-faint);border:1px solid var(--border-subtle);border-radius:4px;padding:1px 5px">⌘K</span>
+      </div>
+      <button onClick="{{ notifyDemo }}" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);cursor:pointer;color:var(--text-secondary);position:relative" style-hover="background:var(--surface-hover)">
+        <i data-lucide="bell" style="width:16px;height:16px"></i>
+        <span style="position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:9px;background:var(--clay-500)"></span>
+      </button>
+      <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="primary" on-click="{{ openSwear }}" hint-size="150px,34px">Swear statement</x-import>
+      <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ TRUE }}" hash="{{ account }}" size="sm" hint-size="30px,30px"></x-import>
+    </div>
+  </header>
+
+  <div style="display:flex;flex:1;min-height:0">
+
+    <!-- ===================== SIDEBAR ===================== -->
+    <aside class="sidebar" style="width:246px;flex-shrink:0;flex-direction:column;border-right:1px solid var(--border-subtle);background:var(--surface-card);padding:18px 14px;overflow-y:auto">
+      <sc-for list="{{ navGroups }}" as="group" hint-placeholder-count="3">
+        <div style="margin-bottom:18px">
+          <div style="font-family:var(--font-mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-faint);padding:0 10px;margin-bottom:8px">{{ group.title }}</div>
+          <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+            <button onClick="{{ item.onClick }}" style="{{ item.style }}" style-hover="background:var(--surface-hover)">
+              <i data-lucide="{{ item.icon }}" style="width:17px;height:17px;flex-shrink:0"></i>
+              <span style="flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ item.label }}</span>
+              <sc-if value="{{ item.badge }}" hint-placeholder-val="{{ FALSE }}"><span style="{{ item.badgeStyle }}">{{ item.badge }}</span></sc-if>
+            </button>
+          </sc-for>
+        </div>
+      </sc-for>
+      <div style="margin-top:auto;padding:12px 10px;border-top:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px">
+        <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ TRUE }}" hash="{{ account }}" size="sm" hint-size="28px,28px"></x-import>
+        <div style="min-width:0">
+          <div style="font-size:13px;font-weight:500;color:var(--text-primary)">Validator</div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis">{{ account }}</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ===================== MAIN ===================== -->
+    <main class="con-scroll" style="flex:1;min-width:0;overflow-y:auto;position:relative">
+
+      <!-- mobile route bar -->
+      <div class="mobilebar" style="gap:8px;padding:12px 16px;border-bottom:1px solid var(--border-subtle);overflow-x:auto;background:var(--surface-card)">
+        <sc-for list="{{ mobileNav }}" as="m" hint-placeholder-count="6">
+          <button onClick="{{ m.onClick }}" style="{{ m.style }}">{{ m.label }}</button>
+        </sc-for>
+      </div>
+
+      <!-- ============ DASHBOARD ============ -->
+      <sc-if value="{{ isDashboard }}" hint-placeholder-val="{{ true }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:1180px">
+          <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:26px">
+            <div>
+              <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Bonded dispute layer · GenLayer</div>
+              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Protocol overview</h1>
+              <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">A sworn statement is true until consensus says otherwise. Live custody, disputes, and settlement across the network.</p>
+            </div>
+            <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ openSwear }}" hint-size="150px,40px">Swear a statement</x-import>
+          </div>
+
+          <div class="grid4" style="margin-bottom:22px">
+            <sc-for list="{{ metrics }}" as="m" hint-placeholder-count="4">
+              <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)">
+                <x-import component-from-global-scope="SGen_a65e11.Stat" label="{{ m.label }}" value="{{ m.value }}" unit="{{ m.unit }}" delta="{{ m.delta }}" direction="{{ m.direction }}" caption="{{ m.caption }}" size="sm" hint-size="100%,110px"></x-import>
+              </div>
+            </sc-for>
+          </div>
+
+          <div class="twocol">
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <h2 style="font-size:17px;font-weight:600;margin:0;color:var(--text-primary)">Open disputes</h2>
+                <button onClick="{{ goAssertions }}" style="font-size:13px;color:var(--clay-600);background:none;border:none;cursor:pointer;font-family:var(--font-sans);display:flex;align-items:center;gap:5px">View all<i data-lucide="arrow-right" style="width:14px;height:14px"></i></button>
+              </div>
+              <sc-for list="{{ openPreview }}" as="a" hint-placeholder-count="2">
+                <div onClick="{{ a.open }}" style="cursor:pointer">
+                  <x-import component-from-global-scope="SGen_a65e11.AssertionCard" interactive="{{ TRUE }}" id="{{ a.id }}" statement="{{ a.statement }}" label="{{ a.label }}" bond="{{ a.bond }}" window="{{ a.window }}" asserter="{{ a.asserter }}" hint-size="100%,150px"></x-import>
+                </div>
+              </sc-for>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div style="padding:22px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)">
+                <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:16px">Lifecycle</div>
+                <sc-for list="{{ lifecycle }}" as="s" hint-placeholder-count="6">
+                  <div style="display:flex;gap:12px;align-items:flex-start;padding-bottom:14px">
+                    <div style="{{ s.dot }}"></div>
+                    <div>
+                      <div style="font-family:var(--font-mono);font-size:13px;color:var(--text-primary)">{{ s.name }}</div>
+                      <div style="font-size:12.5px;color:var(--text-muted);line-height:1.4">{{ s.desc }}</div>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+              <div style="padding:22px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)">
+                <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:14px">Recent settlements</div>
+                <sc-for list="{{ settledPreview }}" as="a" hint-placeholder-count="3">
+                  <div onClick="{{ a.open }}" style="display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--border-subtle);cursor:pointer">
+                    <x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="{{ a.label }}" size="sm" hint-size="76px,26px"></x-import>
+                    <span style="flex:1;font-size:13px;color:var(--text-secondary);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ a.statement }}</span>
+                    <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-faint)">{{ a.sworn }}</span>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ============ ASSERTIONS EXPLORER ============ -->
+      <sc-if value="{{ isAssertions }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:1180px">
+          <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:22px">
+            <div>
+              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Assertions</h1>
+              <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Every contested claim, its bond, and its consensus label. Nothing settles on the asserter's word alone.</p>
+            </div>
+            <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ openSwear }}" hint-size="150px,40px">Swear a statement</x-import>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px">
+            <x-import component-from-global-scope="SGen_a65e11.Tabs" items="{{ assertTabs }}" value="{{ tab }}" on-change="{{ setTab }}" hint-size="320px,40px"></x-import>
+            <div style="display:flex;align-items:center;gap:6px;padding:3px;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card)">
+              <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-faint);padding:0 6px">state</span>
+              <sc-for list="{{ stateChips }}" as="c" hint-placeholder-count="4">
+                <button onClick="{{ c.onClick }}" style="{{ c.style }}">{{ c.label }}</button>
+              </sc-for>
+            </div>
+          </div>
+
+          <!-- data state -->
+          <sc-if value="{{ showData }}" hint-placeholder-val="{{ TRUE }}">
+            <div style="display:flex;flex-direction:column;gap:14px">
+              <sc-for list="{{ filteredAssertions }}" as="a" hint-placeholder-count="4">
+                <div onClick="{{ a.open }}" style="cursor:pointer">
+                  <x-import component-from-global-scope="SGen_a65e11.AssertionCard" interactive="{{ TRUE }}" id="{{ a.id }}" statement="{{ a.statement }}" label="{{ a.label }}" bond="{{ a.bond }}" window="{{ a.window }}" asserter="{{ a.asserter }}" hint-size="100%,150px"></x-import>
+                </div>
+              </sc-for>
+            </div>
+          </sc-if>
+          <!-- loading state -->
+          <sc-if value="{{ showLoading }}" hint-placeholder-val="{{ FALSE }}">
+            <div style="display:flex;flex-direction:column;gap:14px">
+              <sc-for list="{{ skeletons }}" as="s" hint-placeholder-count="3">
+                <div style="padding:22px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)">
+                  <x-import component-from-global-scope="SGen_a65e11.Skeleton" variant="text" lines="{{ nTwo }}" hint-size="70%,40px"></x-import>
+                  <div style="height:14px"></div>
+                  <x-import component-from-global-scope="SGen_a65e11.Skeleton" variant="rect" width="140" height="24" hint-size="140px,24px"></x-import>
+                </div>
+              </sc-for>
+            </div>
+          </sc-if>
+          <!-- empty state -->
+          <sc-if value="{{ showEmpty }}" hint-placeholder-val="{{ FALSE }}">
+            <div style="padding:36px;border:1px dashed var(--border-default);border-radius:14px;background:var(--surface-card)">
+              <x-import component-from-global-scope="SGen_a65e11.EmptyState" title="No assertions in this view" description="Nothing has been sworn under these filters yet. Post the first statement under bond — it stands as TRUE for free through the challenge window." hint-size="100%,200px">
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ openSwear }}" hint-size="150px,40px">Swear a statement</x-import>
+              </x-import>
+            </div>
+          </sc-if>
+          <!-- error state -->
+          <sc-if value="{{ showError }}" hint-placeholder-val="{{ FALSE }}">
+            <x-import component-from-global-scope="SGen_a65e11.Alert" tone="error" title="Couldn't reach the Bradbury indexer" hint-size="100%,110px">
+              The consensus indexer returned a network error while loading assertions. This is a testnet-infra fault, not an evidence or prompt-correctness issue. <a href="#" onClick="{{ retryLoad }}" style="color:var(--clay-600);text-decoration:underline">Retry</a>.
+            </x-import>
+          </sc-if>
+        </div>
+      </sc-if>
+
+      <!-- ============ ASSERTION DETAIL ============ -->
+      <sc-if value="{{ isDetail }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:26px 34px 56px;max-width:1180px">
+          <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted);margin-bottom:18px">
+            <button onClick="{{ goAssertions }}" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-family:var(--font-sans);font-size:13px;display:flex;align-items:center;gap:5px" style-hover="color:var(--text-primary)"><i data-lucide="arrow-left" style="width:14px;height:14px"></i>Assertions</button>
+            <span style="color:var(--ink-300)">/</span>
+            <span style="font-family:var(--font-mono);color:var(--text-secondary)">{{ detail.a.id }}</span>
+          </div>
+
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:20px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)">Assertion · {{ detail.a.type }}</div>
+            <div style="display:flex;gap:10px">
+              <sc-if value="{{ detail.live }}" hint-placeholder-val="{{ TRUE }}">
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="secondary" on-click="{{ openSupport }}" hint-size="150px,40px">Support bond</x-import>
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="danger" on-click="{{ openChallenge }}" hint-size="140px,40px">Challenge</x-import>
+              </sc-if>
+              <sc-if value="{{ detail.settled }}" hint-placeholder-val="{{ FALSE }}">
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="outline" on-click="{{ goReadTruth }}" hint-size="160px,40px">Open in read_truth()</x-import>
+              </sc-if>
+            </div>
+          </div>
+
+          <div style="padding:28px;border:1px solid var(--clay-200,var(--border-default));border-radius:14px;background:var(--surface-accent,var(--surface-card));margin-bottom:20px">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap">
+              <p style="font-family:var(--font-serif);font-size:25px;line-height:1.36;letter-spacing:-.01em;color:var(--text-primary);max-width:680px;margin:0">“{{ detail.a.statement }}”</p>
+              <x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="{{ detail.a.label }}" size="lg" hint-size="120px,34px"></x-import>
+            </div>
+            <div style="display:flex;gap:26px;margin-top:20px;flex-wrap:wrap;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">
+              <span>asserter <b style="color:var(--text-primary);font-weight:500">{{ detail.a.asserter }}</b></span>
+              <span>challenger <b style="color:var(--text-primary);font-weight:500">{{ detail.challenger }}</b></span>
+              <span>sworn <b style="color:var(--text-primary);font-weight:500">{{ detail.a.sworn }}</b></span>
+            </div>
+          </div>
+
+          <div class="twocol">
+            <div style="display:flex;flex-direction:column;gap:20px">
+              <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+                <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px">Consensus</div>
+                <h3 style="font-size:17px;font-weight:600;margin:0 0 18px;color:var(--text-primary)">Dispute lifecycle</h3>
+                <x-import component-from-global-scope="SGen_a65e11.ConsensusTimeline" steps="{{ detail.steps }}" current="{{ detail.current }}" hint-size="100%,360px"></x-import>
+              </div>
+              <x-import component-from-global-scope="SGen_a65e11.EvidenceViewer" items="{{ detail.evidence }}" source="proxy · per-round pinned" hint-size="100%,240px"></x-import>
+              <sc-if value="{{ detail.settled }}" hint-placeholder-val="{{ FALSE }}">
+                <x-import component-from-global-scope="SGen_a65e11.EconomicSettlement" winner="{{ detail.settlement.winner }}" loser="{{ detail.settlement.loser }}" winner-delta="{{ detail.settlement.winnerDelta }}" loser-delta="{{ detail.settlement.loserDelta }}" slashed="{{ detail.settlement.slashed }}" protocol-fee="{{ detail.settlement.protocolFee }}" hint-size="100%,300px"></x-import>
+              </sc-if>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:20px">
+              <sc-if value="{{ detail.live }}" hint-placeholder-val="{{ TRUE }}">
+                <x-import component-from-global-scope="SGen_a65e11.ChallengeWindow" remaining="{{ cwRem }}" total="{{ cwTotal }}" remaining-label="2h 14m" started-label="Sworn 21:44" ends-label="Ends 23:58" hint-size="100%,150px"></x-import>
+              </sc-if>
+              <sc-if value="{{ detail.settled }}" hint-placeholder-val="{{ FALSE }}">
+                <x-import component-from-global-scope="SGen_a65e11.ResolutionBadge" label="{{ detail.a.label }}" meta="{{ detail.resolveMeta }}" hint-size="100%,120px"></x-import>
+              </sc-if>
+              <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ detail.bondTotal }}" at-risk="{{ detail.atRisk }}" protocol-fee="0.000003" hint-size="100%,150px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.ValidatorActivity" validators="{{ detail.validators }}" hint-size="100%,220px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.ReadTruthBlock" assertion-id="{{ detail.a.id }}" result="{{ detail.rtResult }}" hint-size="100%,200px"></x-import>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ============ SWEAR ============ -->
+      <sc-if value="{{ isSwear }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:1080px">
+          <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted);margin-bottom:16px">
+            <button onClick="{{ goHome }}" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-family:var(--font-sans);font-size:13px;display:flex;align-items:center;gap:5px" style-hover="color:var(--text-primary)"><i data-lucide="arrow-left" style="width:14px;height:14px"></i>Back</button>
+          </div>
+          <div style="margin-bottom:24px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Post under bond</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Swear a statement</h1>
+            <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:600px;line-height:1.55">Your statement stands as TRUE for free through the challenge window. If challenged and lost, your bond is slashed.</p>
+          </div>
+          <div class="split">
+            <div style="padding:26px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);display:flex;flex-direction:column;gap:20px">
+              <x-import component-from-global-scope="SGen_a65e11.Textarea" label="Statement" required="{{ TRUE }}" show-count="{{ TRUE }}" max-length="{{ nMaxLen }}" value="{{ swear.stmt }}" on-change="{{ setStmt }}" placeholder="State a claim that can be settled by evidence…" hint-size="100%,120px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.Select" label="Resolution type" value="{{ swear.type }}" on-change="{{ setType }}" options="{{ swearTypes }}" hint-size="100%,70px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.Slider" label="Bond" value="{{ swear.bond }}" min="{{ sliderMin }}" max="{{ sliderMax }}" step="{{ sliderStep }}" on-change="{{ setBond }}" format="{{ fmtGen }}" hint-size="100%,60px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.Alert" tone="warning" title="Your bond is at risk" hint-size="100%,90px">If a bonded challenger wins consensus, {{ swear.bondLabel }} GEN is slashed. Unchallenged, it settles for free — zero LLM cost.</x-import>
+              <div style="display:flex;justify-content:flex-end;gap:10px">
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="ghost" on-click="{{ goHome }}" hint-size="90px,40px">Cancel</x-import>
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ submitSwear }}" disabled="{{ swear.disabled }}" hint-size="180px,40px">Swear under bond</x-import>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)">Preview</div>
+              <x-import component-from-global-scope="SGen_a65e11.AssertionCard" id="0x—new—" label="pending" statement="{{ swear.previewStmt }}" bond="{{ swear.bondFull }}" window="24h window" asserter="{{ account }}" hint-size="100%,150px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ swear.bondFull }}" at-risk="{{ nZero }}" protocol-fee="0.000003" hint-size="100%,150px"></x-import>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ============ READ_TRUTH EXPLORER ============ -->
+      <sc-if value="{{ isReadTruth }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:1080px">
+          <div style="margin-bottom:24px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Compose on settled truth</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">read_truth() explorer</h1>
+            <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:620px;line-height:1.55">Read the settled label any contract would consume to gate escrow, mints, or payouts. Proven by balance-delta, not just an ACCEPTED poll.</p>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+            <div style="flex:1;min-width:280px">
+              <x-import component-from-global-scope="SGen_a65e11.Input" mono="{{ TRUE }}" value="{{ rtQuery }}" on-change="{{ setRtQuery }}" placeholder="0x… assertion id" hint-size="100%,44px"></x-import>
+            </div>
+            <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ runRt }}" hint-size="120px,44px">read_truth()</x-import>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px">
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-faint);align-self:center">try</span>
+            <sc-for list="{{ rtExamples }}" as="e" hint-placeholder-count="3">
+              <button onClick="{{ e.onClick }}" style="font-family:var(--font-mono);font-size:12px;padding:5px 10px;border:1px solid var(--border-default);border-radius:6px;background:var(--surface-card);color:var(--text-secondary);cursor:pointer" style-hover="background:var(--surface-hover)">{{ e.id }}</button>
+            </sc-for>
+          </div>
+
+          <sc-if value="{{ rt.found }}" hint-placeholder-val="{{ TRUE }}">
+            <div class="split">
+              <div style="display:flex;flex-direction:column;gap:18px">
+                <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+                  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px">
+                    <p style="font-family:var(--font-serif);font-size:20px;line-height:1.4;margin:0;color:var(--text-primary);max-width:460px">“{{ rt.statement }}”</p>
+                    <x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="{{ rt.label }}" size="md" hint-size="100px,30px"></x-import>
+                  </div>
+                  <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:14px">{{ rt.id }} · settled {{ rt.sworn }}</div>
+                </div>
+                <x-import component-from-global-scope="SGen_a65e11.ReadTruthBlock" assertion-id="{{ rt.id }}" result="{{ rt.label }}" hint-size="100%,220px"></x-import>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:16px">
+                <div style="padding:22px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+                  <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:16px">Consumer effect</div>
+                  <sc-for list="{{ rt.effects }}" as="ef" hint-placeholder-count="3">
+                    <div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border-subtle)">
+                      <i data-lucide="{{ ef.icon }}" style="width:16px;height:16px;color:{{ ef.color }}"></i>
+                      <span style="font-size:13.5px;color:var(--text-secondary)">{{ ef.label }}</span>
+                      <span style="margin-left:auto;font-family:var(--font-mono);font-size:12px;color:var(--text-primary)">{{ ef.value }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ rt.missing }}" hint-placeholder-val="{{ FALSE }}">
+            <x-import component-from-global-scope="SGen_a65e11.Alert" tone="info" title="No settled truth for that id" hint-size="100%,100px">read_truth() reverts for an unknown or still-open assertion. Only finalized labels are readable — that is the guarantee consumers depend on.</x-import>
+          </sc-if>
+        </div>
+      </sc-if>
+
+      <!-- ============ ACTIVITY ============ -->
+      <sc-if value="{{ isActivity }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:920px">
+          <div style="margin-bottom:24px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Network</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Activity</h1>
+            <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Every protocol event, in order — sworn, challenged, converged, slashed, read.</p>
+          </div>
+          <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden">
+            <sc-for list="{{ activity }}" as="ev" hint-placeholder-count="7">
+              <div style="display:flex;gap:16px;padding:16px 20px;border-top:1px solid var(--border-subtle)">
+                <div style="width:34px;height:34px;flex-shrink:0;border-radius:9px;display:flex;align-items:center;justify-content:center;background:{{ ev.bg }};color:{{ ev.color }};border:1px solid {{ ev.border }}">
+                  <i data-lucide="{{ ev.icon }}" style="width:16px;height:16px"></i>
+                </div>
+                <div style="flex:1;min-width:0">
+                  <div style="font-size:14px;color:var(--text-primary);line-height:1.45"><b style="font-weight:600">{{ ev.title }}</b> {{ ev.body }}</div>
+                  <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-top:3px">{{ ev.meta }}</div>
+                </div>
+                <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-faint);white-space:nowrap">{{ ev.time }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ============ VALIDATORS ============ -->
+      <sc-if value="{{ isValidators }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:1120px">
+          <div style="margin-bottom:22px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Consensus set</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Validators</h1>
+            <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:600px;line-height:1.55">Independent validators run one round over pinned evidence and converge on a label. Weighted by stake; measured, not asserted.</p>
+          </div>
+          <div class="grid3" style="margin-bottom:22px">
+            <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Agreement" value="100" unit="%" caption="decisive & subjective tiers" size="sm" hint-size="100%,100px"></x-import></div>
+            <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Active validators" value="12" unit="nodes" caption="staked this epoch" size="sm" hint-size="100%,100px"></x-import></div>
+            <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Rounds / dispute" value="1" unit="round" caption="paid by the loser's bond" size="sm" hint-size="100%,100px"></x-import></div>
+          </div>
+          <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden">
+            <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-faint)">
+              <span>Validator</span><span style="text-align:right">Stake weight</span><span style="text-align:right">Agreement</span><span style="text-align:right">Rounds</span>
+            </div>
+            <sc-for list="{{ validators }}" as="v" hint-placeholder-count="6">
+              <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-top:1px solid var(--border-subtle);align-items:center">
+                <div style="display:flex;align-items:center;gap:10px">
+                  <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ true }}" hash="{{ v.id }}" size="xs" hint-size="22px,22px"></x-import>
+                  <span style="font-family:var(--font-mono);font-size:13px;color:var(--text-primary)">{{ v.id }}</span>
+                </div>
+                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">{{ v.weight }}</span>
+                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--pine-600)">{{ v.agreement }}</span>
+                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">{{ v.rounds }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ============ WALLET / BONDS ============ -->
+      <sc-if value="{{ isWallet }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:1120px">
+          <div style="margin-bottom:22px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Account</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Bonds &amp; wallet</h1>
+            <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Native GEN custodied across your open positions. The economics are the product — every number is load-bearing.</p>
+          </div>
+          <div class="grid3" style="margin-bottom:22px">
+            <div style="padding:22px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Available" value="{{ wallet.available }}" unit="GEN" caption="spendable balance" size="md" hint-size="100%,110px"></x-import></div>
+            <div style="padding:22px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Bonded" value="{{ wallet.bonded }}" unit="GEN" caption="custodied in open disputes" size="md" hint-size="100%,110px"></x-import></div>
+            <div style="padding:22px;border:1px solid var(--pine-100);border-radius:12px;background:var(--pine-50)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Claimable" value="{{ wallet.claimable }}" unit="GEN" caption="won, ready to withdraw" size="md" hint-size="100%,110px"></x-import></div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+            <h2 style="font-size:17px;font-weight:600;margin:0;color:var(--text-primary)">Open bonds</h2>
+            <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="secondary" on-click="{{ claimBond }}" hint-size="150px,34px">claim_bond()</x-import>
+          </div>
+          <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden;margin-bottom:26px">
+            <div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-faint)">
+              <span>Assertion</span><span style="text-align:right">Bond</span><span style="text-align:right">At risk</span><span style="text-align:right">Status</span>
+            </div>
+            <sc-for list="{{ wallet.bonds }}" as="b" hint-placeholder-count="4">
+              <div onClick="{{ b.open }}" style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-top:1px solid var(--border-subtle);align-items:center;cursor:pointer" style-hover="background:var(--surface-hover)">
+                <div style="min-width:0"><div style="font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary)">{{ b.id }}</div><div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ b.statement }}</div></div>
+                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">{{ b.bond }}</span>
+                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:{{ b.riskColor }}">{{ b.atRisk }}</span>
+                <span style="display:flex;justify-content:flex-end"><x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="{{ b.label }}" size="sm" hint-size="80px,24px"></x-import></span>
+              </div>
+            </sc-for>
+          </div>
+
+          <h2 style="font-size:17px;font-weight:600;margin:0 0 14px;color:var(--text-primary)">Transaction history</h2>
+          <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden">
+            <x-import component-from-global-scope="SGen_a65e11.Table" columns="{{ wallet.txCols }}" rows="{{ wallet.txRows }}" hover="{{ TRUE }}" hint-size="100%,240px"></x-import>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ============ DEVELOPERS ============ -->
+      <sc-if value="{{ isDevelopers }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:1120px">
+          <div style="margin-bottom:24px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Build</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Developer workspace</h1>
+            <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:620px;line-height:1.55">Four verbs and one settled truth. Swear a statement, challenge one, let consensus resolve it, and read the verdict from any contract.</p>
+          </div>
+          <div class="split">
+            <div style="border:1px solid var(--ink-800);border-radius:14px;background:var(--surface-card);overflow:hidden" class="theme-dark">
+              <div style="display:flex;align-items:center;gap:8px;padding:13px 18px;border-bottom:1px solid var(--ink-800);background:var(--surface-sunken)">
+                <span style="width:11px;height:11px;border-radius:9px;background:var(--brick-400)"></span>
+                <span style="width:11px;height:11px;border-radius:9px;background:var(--ochre-400)"></span>
+                <span style="width:11px;height:11px;border-radius:9px;background:var(--pine-400)"></span>
+                <span style="margin-left:10px;font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">consumer_escrow.py</span>
+              </div>
+              <pre style="margin:0;padding:24px;font-family:var(--font-mono);font-size:13px;line-height:1.85;color:var(--text-secondary);overflow-x:auto"><span style="color:var(--ink-500)"># swear a statement under bond</span>
+sworn.<span style="color:var(--clay-300)">swear</span>(
+    statement=<span style="color:var(--pine-400)">"ETH/USD exceeded 4000 at block 4221908"</span>,
+    bond=to_wei(<span style="color:var(--pine-400)">"0.039"</span>),
+)
+
+<span style="color:var(--ink-500)"># anyone can bond a challenge in the window</span>
+sworn.<span style="color:var(--clay-300)">challenge</span>(assertion_id, bond=to_wei(<span style="color:var(--pine-400)">"0.039"</span>))
+
+<span style="color:var(--ink-500)"># a challenge triggers exactly one round</span>
+sworn.<span style="color:var(--clay-300)">resolve</span>(assertion_id)  <span style="color:var(--ink-500)"># TRUE | FALSE | UNRESOLVABLE</span>
+
+<span style="color:var(--ink-500)"># compose on the settled fact</span>
+<span style="color:var(--ochre-400)">if</span> sworn.<span style="color:var(--clay-300)">read_truth</span>(assertion_id) == <span style="color:var(--pine-400)">TRUE</span>:
+    escrow.<span style="color:var(--clay-300)">release</span>(payee)   <span style="color:var(--ink-500)"># else REFUNDED</span></pre>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:14px">
+              <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)">API reference</div>
+              <sc-for list="{{ apiRows }}" as="fn" hint-placeholder-count="4">
+                <div style="padding:16px 18px;border:1px solid var(--border-default);border-radius:10px;background:var(--surface-card)">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                    <code style="font-family:var(--font-mono);font-size:13.5px;color:var(--clay-600)">{{ fn.sig }}</code>
+                    <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-faint);border:1px solid var(--border-subtle);border-radius:5px;padding:1px 7px">{{ fn.tag }}</span>
+                  </div>
+                  <p style="font-size:13px;color:var(--text-secondary);margin:8px 0 0;line-height:1.5">{{ fn.desc }}</p>
+                </div>
+              </sc-for>
+              <div style="padding:16px 18px;border:1px solid var(--border-default);border-radius:10px;background:var(--surface-sunken);display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div><div style="font-size:12px;color:var(--text-muted)">Pinned SWORN contract</div><code style="font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary)">0x8666…F3Cd</code></div>
+                <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="outline" on-click="{{ copyContract }}" hint-size="90px,32px">Copy</x-import>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ============ DOCS ============ -->
+      <sc-if value="{{ isDocs }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:840px">
+          <div style="margin-bottom:26px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Documentation</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:40px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">The trust primitive</h1>
+            <p style="font-family:var(--font-serif);font-style:italic;font-size:20px;line-height:1.5;color:var(--ink-700);border-left:2px solid var(--clay-400);padding-left:16px;margin:18px 0 0;max-width:600px">A sworn statement is true until consensus says otherwise.</p>
+          </div>
+          <sc-for list="{{ docSections }}" as="d" hint-placeholder-count="4">
+            <div style="padding:22px 0;border-top:1px solid var(--border-subtle)">
+              <h2 style="font-size:20px;font-weight:600;margin:0 0 10px;color:var(--text-primary)">{{ d.title }}</h2>
+              <p style="font-size:15.5px;line-height:1.65;color:var(--text-secondary);margin:0">{{ d.body }}</p>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <!-- ============ SETTINGS ============ -->
+      <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
+        <div class="screen" style="padding:28px 34px 56px;max-width:820px">
+          <div style="margin-bottom:24px">
+            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Account</div>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Settings</h1>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:18px">
+            <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+              <h2 style="font-size:16px;font-weight:600;margin:0 0 16px;color:var(--text-primary)">Identity</h2>
+              <x-import component-from-global-scope="SGen_a65e11.Input" label="Validator address" mono="{{ TRUE }}" value="{{ account }}" readonly="{{ TRUE }}" hint-size="100%,70px"></x-import>
+              <div style="height:14px"></div>
+              <x-import component-from-global-scope="SGen_a65e11.Input" label="Display name" value="Validator" hint-size="100%,70px"></x-import>
+            </div>
+            <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+              <h2 style="font-size:16px;font-weight:600;margin:0 0 6px;color:var(--text-primary)">Network</h2>
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--border-subtle)"><div><div style="font-size:14px;color:var(--text-primary)">Chain</div><div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">GenLayer Bradbury · 4221</div></div><span style="display:flex;align-items:center;gap:7px;font-family:var(--font-mono);font-size:12px;color:var(--pine-600)"><span style="width:6px;height:6px;border-radius:9px;background:var(--pine-500)"></span>connected</span></div>
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--border-subtle)"><div><div style="font-size:14px;color:var(--text-primary)">RPC endpoint</div><div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">rpc.bradbury.genlayer.com</div></div></div>
+            </div>
+            <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
+              <h2 style="font-size:16px;font-weight:600;margin:0 0 6px;color:var(--text-primary)">Notifications</h2>
+              <sc-for list="{{ notifRows }}" as="n" hint-placeholder-count="3">
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-top:1px solid var(--border-subtle)">
+                  <div><div style="font-size:14px;color:var(--text-primary)">{{ n.label }}</div><div style="font-size:12.5px;color:var(--text-muted)">{{ n.desc }}</div></div>
+                  <x-import component-from-global-scope="SGen_a65e11.Switch" checked="{{ n.on }}" on-checked-change="{{ n.toggle }}" on-change="{{ n.toggle }}" hint-size="44px,26px"></x-import>
+                </div>
+              </sc-for>
+            </div>
+            <div style="padding:24px;border:1px solid var(--brick-100);border-radius:14px;background:var(--brick-50)">
+              <h2 style="font-size:16px;font-weight:600;margin:0 0 6px;color:var(--brick-600)">Danger zone</h2>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:8px">
+                <p style="font-size:13.5px;color:var(--ink-700);margin:0;max-width:440px;line-height:1.5">Withdrawing your validator stake removes you from the consensus set at the next epoch boundary. Open disputes must settle first.</p>
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="danger" on-click="{{ dangerDemo }}" hint-size="150px,40px">Withdraw stake</x-import>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+    </main>
+  </div>
+
+  <!-- ===================== TOAST ===================== -->
+  <sc-if value="{{ toast }}" hint-placeholder-val="{{ FALSE }}">
+    <div class="toast" style="position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:11px;padding:12px 18px;border:1px solid var(--border-default);border-radius:10px;background:var(--surface-raised);box-shadow:var(--shadow-lg);animation:toastIn .3s cubic-bezier(0.2,0,0,1)">
+      <i data-lucide="{{ toast.icon }}" style="width:17px;height:17px;color:{{ toast.color }}"></i>
+      <span style="font-size:14px;color:var(--text-primary)">{{ toast.msg }}</span>
+    </div>
+  </sc-if>
+
+  <!-- ===================== MODAL ===================== -->
+  <sc-if value="{{ modal }}" hint-placeholder-val="{{ FALSE }}">
+    <div class="scrim" onClick="{{ closeModal }}" style="position:fixed;inset:0;z-index:70;background:rgba(38,32,28,.42);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:24px;animation:scrimIn .2s ease">
+      <div class="modal" onClick="{{ stop }}" style="width:100%;max-width:{{ modal.width }};background:var(--surface-raised);border:1px solid var(--border-default);border-radius:16px;box-shadow:var(--shadow-lg);overflow:hidden;animation:modalIn .28s cubic-bezier(0.2,0,0,1)">
+        <div style="padding:26px 26px 0;display:flex;gap:14px;align-items:flex-start">
+          <div style="width:40px;height:40px;flex-shrink:0;border-radius:10px;display:flex;align-items:center;justify-content:center;background:{{ modal.iconBg }};color:{{ modal.iconColor }};border:1px solid {{ modal.iconBorder }}"><i data-lucide="{{ modal.icon }}" style="width:20px;height:20px"></i></div>
+          <div style="flex:1">
+            <h3 style="font-size:19px;font-weight:600;margin:0 0 6px;color:var(--text-primary)">{{ modal.title }}</h3>
+            <p style="font-size:14px;line-height:1.55;color:var(--text-secondary);margin:0">{{ modal.body }}</p>
+          </div>
+        </div>
+        <sc-if value="{{ modal.showBond }}" hint-placeholder-val="{{ FALSE }}">
+          <div style="margin:20px 26px 0;padding:16px;border:1px solid var(--border-subtle);border-radius:10px;background:var(--surface-sunken);display:flex;align-items:center;justify-content:space-between">
+            <span style="font-size:13px;color:var(--text-muted)">Your bonded stake</span>
+            <span style="font-family:var(--font-mono);font-size:15px;color:var(--brick-600);font-weight:500">{{ modal.bond }} GEN</span>
+          </div>
+        </sc-if>
+        <div style="display:flex;justify-content:flex-end;gap:10px;padding:22px 26px 26px">
+          <x-import component-from-global-scope="SGen_a65e11.Button" variant="ghost" on-click="{{ closeModal }}" hint-size="90px,40px">{{ modal.cancel }}</x-import>
+          <x-import component-from-global-scope="SGen_a65e11.Button" variant="{{ modal.confirmVariant }}" on-click="{{ modal.onConfirm }}" hint-size="150px,40px">{{ modal.confirm }}</x-import>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1280,&quot;height&quot;:860}}">
+class Component extends DCLogic {
+  state = {
+    route: "dashboard",
+    tab: "open",
+    listState: "data",
+    detailId: "0x8666…F3Cd",
+    modal: null,
+    toast: null,
+    swear: { stmt: "", bond: 0.039, type: "ONCHAIN_METRIC" },
+    rtQuery: "0x9d7e…7b31",
+    rtActive: "0x9d7e…7b31",
+    notif: { challenges: true, settlements: true, digest: false },
+  };
+
+  componentDidMount() {
+    try { const r = localStorage.getItem("sworn_console_route"); if (r) this.setState({ route: r }); } catch (e) {}
+    this.icons();
+  }
+  componentDidUpdate() { this.icons(); }
+  icons() { setTimeout(() => { try { window.lucide && window.lucide.createIcons(); } catch (e) {} }, 30); }
+
+  go(route) {
+    this.setState({ route, modal: null });
+    try { localStorage.setItem("sworn_console_route", route); } catch (e) {}
+    const m = document.querySelector("main"); if (m) m.scrollTop = 0;
+  }
+  showToast(msg, icon, color) {
+    this.setState({ toast: { msg, icon: icon || "check", color: color || "var(--pine-500)" } });
+    clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 2800);
+  }
+
+  openAssertion(id) { this.setState({ route: "detail", detailId: id }); const m = document.querySelector("main"); if (m) m.scrollTop = 0; }
+
+  DATA() {
+    return {
+      account: "0xAB12…c4f9",
+      assertions: [
+        { id: "0x8666…F3Cd", label: "challenged", statement: "ETH/USD exceeded 4000 at block 4221908.", bond: "0.039000", window: "2h 14m left", asserter: "0xAB12…c4", challenger: "0xEF56…b1", type: "ONCHAIN_METRIC", sworn: "21:44 UTC" },
+        { id: "0x41ba…09c2", label: "pending", statement: "The GenLayer Bradbury testnet produced a block within the last 60 seconds.", bond: "0.020000", window: "5h 02m left", asserter: "0x7788…2a", type: "ONCHAIN_METRIC", sworn: "19:31 UTC" },
+        { id: "0x9d7e…7b31", label: "true", statement: "Anthropic published the Claude 4 model card on 2025-05-22.", bond: "0.039000", window: "Finalized", asserter: "0xCD34…9f", type: "WEB_EVENT", sworn: "2d ago" },
+        { id: "0x2f10…be44", label: "false", statement: "The USDC contract was paused on Ethereum mainnet on 2025-06-01.", bond: "0.050000", window: "Finalized", asserter: "0x55aa…10", type: "WEB_EVENT", sworn: "3d ago" },
+        { id: "0xc4d9…1a07", label: "unresolvable", statement: "The 2025 GenLayer hackathon was the most influential crypto event of the year.", bond: "0.010000", window: "Finalized", asserter: "0x9f21…7c", type: "WEB_EVENT", sworn: "4d ago" },
+      ],
+    };
+  }
+
+  buildDetail(id) {
+    const D = this.DATA();
+    const a = D.assertions.find((x) => x.id === id) || D.assertions[0];
+    const live = a.label === "challenged" || a.label === "pending";
+    const settled = !live;
+    const rtResult = a.label === "false" ? "false" : a.label === "unresolvable" ? "unresolvable" : "true";
+    const steps = [
+      { title: "Sworn under bond", desc: a.bond + " GEN custodied into the contract", time: "t0 · " + a.sworn },
+      { title: "Optimistic window", desc: "Stands as TRUE for free — zero LLM cost", time: "+0s" },
+      { title: "Bonded challenge", desc: live ? "Challenger stakes " + a.bond + " GEN against the claim" : "Challenged within the window", time: "+6h 12m" },
+      { title: "Consensus round", desc: "Validators converge on a label over pinned evidence", time: settled ? "done" : "now" },
+      { title: "Slash the loser", desc: "Loser's bond slashed; protocol keeps a fee", time: settled ? "settled" : "pending", tone: "slash" },
+      { title: "read_truth()", desc: "Consumers read the settled fact to gate escrow", time: settled ? "readable" : "pending" },
+    ];
+    return {
+      a, live, settled, rtResult,
+      challenger: a.challenger || "—",
+      current: settled ? 6 : 3,
+      steps,
+      resolveMeta: "Settled · block 4221908 · 1 round",
+      bondTotal: settled ? a.bond : (parseFloat(a.bond) * 2).toFixed(6),
+      atRisk: parseFloat(a.bond),
+      evidence: [
+        { excerpt: "Block 4221908 header: ETH/USD Chainlink feed read 4013.72 at the pinned block.", url: "explorer-bradbury.genlayer.com/block/4221908", weight: "pinned" },
+        { excerpt: "eth_call to the aggregator (block-pinned) returned 401372000000 (8 decimals).", url: "eth_call · aggregator.latestAnswer()", weight: "primary" },
+      ],
+      settlement: { winner: "0xAB12…c4", loser: "0xEF56…b1", winnerDelta: "0.039000", loserDelta: "0.039003", slashed: "0.039000", protocolFee: "0.000003" },
+    };
+  }
+
+  navItem(key, label, icon, badge) {
+    const active = this.state.route === key || (key === "assertions" && this.state.route === "detail");
+    return {
+      label, icon, badge, key,
+      onClick: () => this.go(key === "swear" ? "swear" : key),
+      style: {
+        display: "flex", alignItems: "center", gap: "11px", width: "100%", padding: "9px 10px",
+        borderRadius: "8px", border: "none", cursor: "pointer", fontFamily: "var(--font-sans)",
+        fontSize: "13.5px", fontWeight: active ? 600 : 500,
+        color: active ? "var(--text-primary)" : "var(--text-secondary)",
+        background: active ? "var(--surface-active)" : "transparent",
+      },
+      badgeStyle: {
+        fontFamily: "var(--font-mono)", fontSize: "10.5px", padding: "1px 7px", borderRadius: "999px",
+        background: active ? "var(--clay-100)" : "var(--ink-100)", color: active ? "var(--clay-600)" : "var(--text-muted)",
+      },
+    };
+  }
+
+  chip(label, value, current, on) {
+    const active = current === value;
+    return {
+      label,
+      onClick: on,
+      style: {
+        fontFamily: "var(--font-mono)", fontSize: "11px", padding: "4px 9px", borderRadius: "6px",
+        border: "none", cursor: "pointer",
+        background: active ? "var(--surface-raised)" : "transparent",
+        color: active ? "var(--text-primary)" : "var(--text-muted)",
+        boxShadow: active ? "var(--shadow-sm)" : "none", fontWeight: active ? 600 : 400,
+      },
+    };
+  }
+
+  renderVals() {
+    const S = this.state;
+    const D = this.DATA();
+    const route = S.route;
+    const openFn = (a) => Object.assign({}, a, { open: () => this.openAssertion(a.id) });
+
+    const navGroups = [
+      { title: "Protocol", items: [
+        this.navItem("dashboard", "Overview", "layout-dashboard"),
+        this.navItem("assertions", "Assertions", "file-check", "43"),
+        this.navItem("validators", "Validators", "network"),
+        this.navItem("activity", "Activity", "activity"),
+      ] },
+      { title: "Build", items: [
+        this.navItem("readtruth", "read_truth()", "code"),
+        this.navItem("developers", "Developers", "terminal"),
+        this.navItem("docs", "Docs", "book-open"),
+      ] },
+      { title: "Account", items: [
+        this.navItem("wallet", "Bonds & wallet", "wallet"),
+        this.navItem("settings", "Settings", "settings"),
+      ] },
+    ];
+    const mobileNav = [
+      ["dashboard", "Overview"], ["assertions", "Assertions"], ["validators", "Validators"],
+      ["activity", "Activity"], ["readtruth", "read_truth()"], ["developers", "Developers"],
+      ["wallet", "Wallet"], ["docs", "Docs"], ["settings", "Settings"],
+    ].map(([k, l]) => {
+      const active = route === k || (k === "assertions" && route === "detail");
+      return { label: l, onClick: () => this.go(k), style: {
+        whiteSpace: "nowrap", fontSize: "12.5px", padding: "6px 12px", borderRadius: "999px", cursor: "pointer",
+        border: "1px solid " + (active ? "var(--clay-300)" : "var(--border-default)"),
+        background: active ? "var(--clay-50)" : "var(--surface-base)",
+        color: active ? "var(--clay-600)" : "var(--text-secondary)", fontFamily: "var(--font-sans)", fontWeight: active ? 600 : 400,
+      } };
+    });
+
+    // assertions filtering
+    const open = D.assertions.filter((a) => a.label === "challenged" || a.label === "pending");
+    const settled = D.assertions.filter((a) => ["true", "false", "unresolvable"].includes(a.label));
+    const list = S.tab === "open" ? open : S.tab === "settled" ? settled : D.assertions;
+    const filteredAssertions = list.map(openFn);
+
+    const detail = this.buildDetail(S.detailId);
+
+    // read_truth lookup
+    const rtA = D.assertions.find((a) => a.id === S.rtActive && ["true", "false", "unresolvable"].includes(a.label));
+    const rtEffects = rtA ? (rtA.label === "true"
+      ? [ { icon: "check", color: "var(--pine-600)", label: "Escrow gate", value: "RELEASED" }, { icon: "coins", color: "var(--bronze-600)", label: "Payout", value: "0.039 GEN" }, { icon: "lock-open", color: "var(--pine-600)", label: "State", value: "unlocked" } ]
+      : rtA.label === "false"
+      ? [ { icon: "x", color: "var(--brick-600)", label: "Escrow gate", value: "REFUNDED" }, { icon: "corner-up-left", color: "var(--brick-600)", label: "Funds", value: "returned" }, { icon: "lock", color: "var(--text-muted)", label: "State", value: "held" } ]
+      : [ { icon: "minus", color: "var(--text-muted)", label: "Escrow gate", value: "HELD" }, { icon: "help-circle", color: "var(--text-muted)", label: "Label", value: "UNRESOLVABLE" }, { icon: "lock", color: "var(--text-muted)", label: "State", value: "no-op" } ]) : [];
+    const rt = rtA
+      ? { found: true, missing: false, id: rtA.id, statement: rtA.statement, label: rtA.label, sworn: rtA.sworn, effects: rtEffects }
+      : { found: false, missing: true };
+
+    const activity = [
+      { icon: "gavel", bg: "var(--ochre-50)", color: "var(--ochre-600)", border: "var(--ochre-100)", title: "Challenge bonded", body: "on ETH/USD exceeded 4000 at block 4221908.", meta: "0xEF56…b1 staked 0.039000 GEN", time: "2m ago" },
+      { icon: "shield-check", bg: "var(--bronze-100)", color: "var(--bronze-600)", border: "var(--bronze-100)", title: "Statement sworn", body: "The Bradbury testnet produced a block within 60s.", meta: "0x7788…2a bonded 0.020000 GEN", time: "31m ago" },
+      { icon: "check", bg: "var(--pine-50)", color: "var(--pine-600)", border: "var(--pine-100)", title: "Consensus TRUE", body: "Claude 4 model card published 2025-05-22.", meta: "5 validators · 1 round · unanimous", time: "2h ago" },
+      { icon: "x", bg: "var(--brick-50)", color: "var(--brick-600)", border: "var(--brick-100)", title: "Consensus FALSE", body: "USDC paused on mainnet 2025-06-01.", meta: "loser slashed 0.050000 GEN · fee 0.000003", time: "3h ago" },
+      { icon: "code", bg: "var(--slate-50)", color: "var(--slate-600)", border: "var(--slate-100)", title: "read_truth() consumed", body: "by consumer_escrow → RELEASED.", meta: "balance-delta verified +0.039000 GEN", time: "5h ago" },
+      { icon: "minus", bg: "var(--ink-100)", color: "var(--text-muted)", border: "var(--border-subtle)", title: "Consensus UNRESOLVABLE", body: "subjective hackathon claim.", meta: "ambiguous tier · both bonds returned", time: "1d ago" },
+    ];
+
+    const validators = [
+      { id: "0xAB12…c4f9", weight: "0.21", agreement: "100%", rounds: "128" },
+      { id: "0xCD34…9f02", weight: "0.18", agreement: "100%", rounds: "121" },
+      { id: "0x7788…2a55", weight: "0.14", agreement: "99.2%", rounds: "117" },
+      { id: "0x1c9b…44de", weight: "0.11", agreement: "100%", rounds: "104" },
+      { id: "0xEF56…b103", weight: "0.09", agreement: "97.8%", rounds: "98" },
+      { id: "0x55aa…1077", weight: "0.07", agreement: "100%", rounds: "83" },
+    ];
+
+    const wallet = {
+      available: "8.204", bonded: "0.118", claimable: "0.078",
+      bonds: [
+        { id: "0x8666…F3Cd", statement: "ETH/USD exceeded 4000 at block 4221908.", bond: "0.039000", atRisk: "0.039000", riskColor: "var(--brick-600)", label: "challenged" },
+        { id: "0x41ba…09c2", statement: "Bradbury produced a block within 60s.", bond: "0.020000", atRisk: "0.000000", riskColor: "var(--text-muted)", label: "pending" },
+        { id: "0x9d7e…7b31", statement: "Claude 4 model card published 2025-05-22.", bond: "0.039000", atRisk: "0.000000", riskColor: "var(--pine-600)", label: "true" },
+      ].map((b) => Object.assign({}, b, { open: () => this.openAssertion(b.id) })),
+      txCols: [
+        { key: "time", header: "Time", mono: true },
+        { key: "event", header: "Event" },
+        { key: "id", header: "Assertion", mono: true },
+        { key: "amount", header: "Amount", num: true, mono: true, align: "right" },
+      ],
+      txRows: [
+        { time: "21:44", event: "swear() bond", id: "0x8666…F3Cd", amount: "−0.039000" },
+        { time: "19:31", event: "swear() bond", id: "0x41ba…09c2", amount: "−0.020000" },
+        { time: "2d", event: "claim_bond() win", id: "0x9d7e…7b31", amount: "+0.078000" },
+        { time: "3d", event: "slash (loser)", id: "0x2f10…be44", amount: "−0.050000" },
+        { time: "4d", event: "bond returned", id: "0xc4d9…1a07", amount: "+0.010000" },
+      ],
+    };
+
+    const apiRows = [
+      { sig: "swear(statement, bond)", tag: "payable", desc: "Post a statement and custody native GEN as bond. Returns an assertion id; the claim stands as TRUE for free through the window." },
+      { sig: "challenge(id, bond)", tag: "payable", desc: "Stake your own GEN to dispute an open claim. Only a bonded challenge triggers consensus." },
+      { sig: "resolve(id)", tag: "consensus", desc: "Run exactly one consensus round over pinned evidence; validators converge on TRUE · FALSE · UNRESOLVABLE and the loser is slashed." },
+      { sig: "read_truth(id)", tag: "view", desc: "Read the settled label from any contract to gate escrow, mints, and payouts. Reverts if the assertion is not finalized." },
+    ];
+
+    const docSections = [
+      { title: "Adjudication, not resolution", body: "SWORN is not an oracle answering questions you write — it adjudicates stake-backed disagreements. Consensus only runs when a challenger has put their own money at risk, so an unchallenged claim settles for free." },
+      { title: "The optimistic window", body: "A sworn statement stands as TRUE at zero LLM cost through a time-boxed window. If no bonded challenge arrives, it finalizes as sworn. Precision is the credibility: bonds are custodied to full GEN precision." },
+      { title: "Bonded challenge & consensus", body: "A challenger stakes their own GEN against the claim. Only then do validators run one round over per-round pinned evidence and converge on a label. The loser's bond is slashed; the protocol keeps a fee; the winner is paid." },
+      { title: "read_truth() composability", body: "Any contract reads the settled fact to gate its own logic. A real consumer escrow releases on a confirmed TRUE and refuses on anything else — proven live both ways, by on-chain balance-delta rather than an ACCEPTED poll." },
+    ];
+
+    const notifRows = [
+      { label: "Challenge bonded", desc: "When one of your assertions is challenged", on: S.notif.challenges, toggle: () => this.setState((s) => ({ notif: Object.assign({}, s.notif, { challenges: !s.notif.challenges }) })) },
+      { label: "Settlement reached", desc: "When a dispute you're party to converges on a label", on: S.notif.settlements, toggle: () => this.setState((s) => ({ notif: Object.assign({}, s.notif, { settlements: !s.notif.settlements }) })) },
+      { label: "Weekly digest", desc: "Protocol metrics and your bond positions", on: S.notif.digest, toggle: () => this.setState((s) => ({ notif: Object.assign({}, s.notif, { digest: !s.notif.digest }) })) },
+    ];
+
+    const bondLabel = S.swear.bond.toFixed(3);
+    const bondFull = S.swear.bond.toFixed(6);
+
+    return {
+      account: D.account,
+      TRUE: true, FALSE: false,
+      nMaxLen: 280, nTwo: 2, nZero: 0,
+      sliderMin: 0.01, sliderMax: 0.2, sliderStep: 0.001,
+      cwRem: 2.23, cwTotal: 24,
+      navGroups, mobileNav,
+      goHome: () => this.go("dashboard"),
+      goAssertions: () => this.go("assertions"),
+      goReadTruth: () => this.go("readtruth"),
+      openSwear: () => this.go("swear"),
+      notifyDemo: () => this.showToast("3 unread — 1 challenge, 2 settlements", "bell", "var(--clay-500)"),
+
+      isDashboard: route === "dashboard",
+      isAssertions: route === "assertions",
+      isDetail: route === "detail",
+      isSwear: route === "swear",
+      isReadTruth: route === "readtruth",
+      isActivity: route === "activity",
+      isValidators: route === "validators",
+      isWallet: route === "wallet",
+      isDevelopers: route === "developers",
+      isDocs: route === "docs",
+      isSettings: route === "settings",
+
+      // dashboard
+      metrics: [
+        { label: "Bonds custodied", value: "12.84", unit: "GEN", delta: "+0.31", direction: "up", caption: "across 43 open disputes" },
+        { label: "Finalization rate", value: "100", unit: "%", caption: "15/15 graded corpus" },
+        { label: "Agreement", value: "100", unit: "%", caption: "decisive & subjective tiers" },
+        { label: "Protocol fees", value: "0.041", unit: "GEN", caption: "kept, last 30d" },
+      ],
+      openPreview: open.map(openFn),
+      settledPreview: settled.map(openFn),
+      lifecycle: [
+        { name: "swear", desc: "post under bond", dot: this.dotStyle("var(--bronze-500)") },
+        { name: "optimistic window", desc: "TRUE for free", dot: this.dotStyle("var(--slate-500)") },
+        { name: "challenge", desc: "stake to dispute", dot: this.dotStyle("var(--ochre-500)") },
+        { name: "consensus", desc: "converge on a label", dot: this.dotStyle("var(--slate-500)") },
+        { name: "slash", desc: "loser bond slashed", dot: this.dotStyle("var(--brick-500)") },
+        { name: "read_truth()", desc: "consumers compose", dot: this.dotStyle("var(--pine-500)") },
+      ],
+
+      // assertions
+      tab: S.tab,
+      setTab: (v) => this.setState({ tab: v }),
+      assertTabs: [
+        { value: "open", label: "Open disputes", count: open.length },
+        { value: "settled", label: "Settled", count: settled.length },
+        { value: "all", label: "All" },
+      ],
+      stateChips: [
+        this.chip("data", "data", S.listState, () => this.setState({ listState: "data" })),
+        this.chip("loading", "loading", S.listState, () => this.setState({ listState: "loading" })),
+        this.chip("empty", "empty", S.listState, () => this.setState({ listState: "empty" })),
+        this.chip("error", "error", S.listState, () => this.setState({ listState: "error" })),
+      ],
+      showData: S.listState === "data",
+      showLoading: S.listState === "loading",
+      showEmpty: S.listState === "empty",
+      showError: S.listState === "error",
+      skeletons: [1, 2, 3],
+      filteredAssertions,
+      retryLoad: () => { this.setState({ listState: "loading" }); setTimeout(() => this.setState({ listState: "data" }), 900); this.showToast("Reconnected to indexer", "check", "var(--pine-500)"); },
+
+      // detail
+      detail,
+      openChallenge: () => this.setState({ modal: {
+        width: "460px", icon: "gavel", iconBg: "var(--brick-50)", iconColor: "var(--brick-600)", iconBorder: "var(--brick-100)",
+        title: "Challenge this assertion", body: "You are staking your own GEN against the claim. If consensus rules against you, your bond is slashed. If you win, the asserter's bond is paid to you minus the protocol fee.",
+        showBond: true, bond: "0.039000", cancel: "Cancel", confirm: "Bond challenge", confirmVariant: "danger",
+        onConfirm: () => { this.setState({ modal: null }); this.showToast("Challenge bonded · consensus round queued", "gavel", "var(--brick-500)"); },
+      } }),
+      openSupport: () => this.setState({ modal: {
+        width: "460px", icon: "shield-check", iconBg: "var(--pine-50)", iconColor: "var(--pine-600)", iconBorder: "var(--pine-100)",
+        title: "Support this bond", body: "Add GEN to the asserter's side of the bond. You share in the payout if the claim is upheld, and share the slash if it is not.",
+        showBond: true, bond: "0.039000", cancel: "Cancel", confirm: "Add bond", confirmVariant: "primary",
+        onConfirm: () => { this.setState({ modal: null }); this.showToast("Bond added to assertion", "shield-check", "var(--pine-500)"); },
+      } }),
+
+      // swear
+      swear: { stmt: S.swear.stmt, bond: S.swear.bond, type: S.swear.type, bondLabel, bondFull, previewStmt: S.swear.stmt || "Your statement will appear here.", disabled: !S.swear.stmt.trim() },
+      setStmt: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { stmt: e.target.value }) })),
+      setType: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { type: e.target.value }) })),
+      setBond: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { bond: +e.target.value }) })),
+      fmtGen: (v) => (+v).toFixed(3) + " GEN",
+      swearTypes: [
+        { value: "ONCHAIN_METRIC", label: "ONCHAIN_METRIC — read chain state" },
+        { value: "WEB_EVENT", label: "WEB_EVENT — text-rendered evidence" },
+      ],
+      submitSwear: () => { this.setState({ modal: {
+        width: "440px", icon: "check", iconBg: "var(--pine-50)", iconColor: "var(--pine-600)", iconBorder: "var(--pine-100)",
+        title: "Statement sworn under bond", body: "Your statement is now custodied and stands as TRUE for free through the 24-hour challenge window. It settles automatically unless a bonded challenge arrives.",
+        showBond: true, bond: bondFull, cancel: "Close", confirm: "View in disputes", confirmVariant: "primary",
+        onConfirm: () => { this.setState({ modal: null, swear: { stmt: "", bond: 0.039, type: "ONCHAIN_METRIC" } }); this.go("assertions"); },
+      } }); this.showToast("Sworn under bond", "shield-check", "var(--pine-500)"); },
+
+      // read_truth
+      rtQuery: S.rtQuery,
+      setRtQuery: (e) => this.setState({ rtQuery: e.target.value }),
+      runRt: () => this.setState((s) => ({ rtActive: s.rtQuery })),
+      rt,
+      rtExamples: [
+        { id: "0x9d7e…7b31", onClick: () => this.setState({ rtQuery: "0x9d7e…7b31", rtActive: "0x9d7e…7b31" }) },
+        { id: "0x2f10…be44", onClick: () => this.setState({ rtQuery: "0x2f10…be44", rtActive: "0x2f10…be44" }) },
+        { id: "0xc4d9…1a07", onClick: () => this.setState({ rtQuery: "0xc4d9…1a07", rtActive: "0xc4d9…1a07" }) },
+      ],
+
+      // activity / validators / wallet / dev / docs / settings
+      activity, validators, wallet, apiRows, docSections, notifRows,
+      claimBond: () => this.showToast("claim_bond() · 0.078000 GEN withdrawn", "coins", "var(--pine-500)"),
+      copyContract: () => this.showToast("Contract address copied", "copy", "var(--slate-500)"),
+      dangerDemo: () => this.setState({ modal: {
+        width: "460px", icon: "alert-triangle", iconBg: "var(--brick-50)", iconColor: "var(--brick-600)", iconBorder: "var(--brick-100)",
+        title: "Withdraw validator stake?", body: "This removes you from the consensus set at the next epoch boundary. Any open disputes you are party to must settle first. This cannot be undone within the epoch.",
+        showBond: false, cancel: "Keep staked", confirm: "Withdraw stake", confirmVariant: "danger",
+        onConfirm: () => { this.setState({ modal: null }); this.showToast("Stake withdrawal scheduled for next epoch", "alert-triangle", "var(--brick-500)"); },
+      } }),
+
+      // modal / toast
+      modal: S.modal,
+      toast: S.toast,
+      closeModal: () => this.setState({ modal: null }),
+      stop: (e) => { e.stopPropagation(); },
+    };
+  }
+
+  dotStyle(color) {
+    return { width: "9px", height: "9px", borderRadius: "999px", background: color, marginTop: "4px", flexShrink: 0, boxShadow: "0 0 0 3px " + color.replace("var(", "color-mix(in srgb, var(").replace(")", ") 16%, transparent)") };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+/* ============================================================
+   SWORN Design System — global entry point.
+   Consumers link THIS file. It is an import manifest only;
+   every rule lives in a tokens/ file reachable from here.
+   Order matters: fonts → colors → typography → spacing →
+   effects → base.
+   ============================================================ */
+
+@import "./tokens/fonts.css";
+@import "./tokens/colors.css";
+@import "./tokens/typography.css";
+@import "./tokens/spacing.css";
+@import "./tokens/effects.css";
+@import "./tokens/base.css";

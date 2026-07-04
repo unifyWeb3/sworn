@@ -1,0 +1,6 @@
+{
+  "name": "sworn-frontend",
+  "private": true,
+  "type": "module",
+  "description": "SWORN console + landing (static; zero build step). sworn-client.js is the only chain-integration surface."
+}
