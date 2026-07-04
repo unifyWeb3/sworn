@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="./support.js"></script>
+<script type="module">
+  // Expose the chain client to the DCLogic script (which runs via new Function,
+  // not as a module). Module scripts finish before DOMContentLoaded, so
+  // window.SwornClient exists before the dc-runtime boots the component.
+  import * as SwornClient from "./sworn-client.js";
+  import { SWORN_CONFIG } from "./sworn-config.js";
+  SwornClient.configure(SWORN_CONFIG);
+  window.SwornClient = SwornClient;
+</script>
 </head>
 <body>
 <x-dc>
@@ -240,9 +249,14 @@
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:20px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)">Assertion · {{ detail.a.type }}</div>
             <div style="display:flex;gap:10px">
-              <sc-if value="{{ detail.live }}" hint-placeholder-val="{{ TRUE }}">
-                <x-import component-from-global-scope="SGen_a65e11.Button" variant="secondary" on-click="{{ openSupport }}" hint-size="150px,40px">Support bond</x-import>
+              <sc-if value="{{ detail.canChallenge }}" hint-placeholder-val="{{ TRUE }}">
                 <x-import component-from-global-scope="SGen_a65e11.Button" variant="danger" on-click="{{ openChallenge }}" hint-size="140px,40px">Challenge</x-import>
+              </sc-if>
+              <sc-if value="{{ detail.canFinalize }}" hint-placeholder-val="{{ FALSE }}">
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="secondary" on-click="{{ doFinalize }}" hint-size="220px,40px">Finalize unchallenged</x-import>
+              </sc-if>
+              <sc-if value="{{ detail.canResolve }}" hint-placeholder-val="{{ FALSE }}">
+                <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ doResolve }}" hint-size="190px,40px">Trigger consensus</x-import>
               </sc-if>
               <sc-if value="{{ detail.settled }}" hint-placeholder-val="{{ FALSE }}">
                 <x-import component-from-global-scope="SGen_a65e11.Button" variant="outline" on-click="{{ goReadTruth }}" hint-size="160px,40px">Open in read_truth()</x-import>
@@ -276,12 +290,12 @@
             </div>
             <div style="display:flex;flex-direction:column;gap:20px">
               <sc-if value="{{ detail.live }}" hint-placeholder-val="{{ TRUE }}">
-                <x-import component-from-global-scope="SGen_a65e11.ChallengeWindow" remaining="{{ cwRem }}" total="{{ cwTotal }}" remaining-label="2h 14m" started-label="Sworn 21:44" ends-label="Ends 23:58" hint-size="100%,150px"></x-import>
+                <x-import component-from-global-scope="SGen_a65e11.ChallengeWindow" remaining="{{ detail.cwRemaining }}" total="{{ detail.cwTotal }}" closed="{{ detail.cwClosed }}" remaining-label="{{ detail.cwLabel }}" started-label="{{ detail.cwStart }}" ends-label="{{ detail.cwEnd }}" hint-size="100%,150px"></x-import>
               </sc-if>
               <sc-if value="{{ detail.settled }}" hint-placeholder-val="{{ FALSE }}">
                 <x-import component-from-global-scope="SGen_a65e11.ResolutionBadge" label="{{ detail.a.label }}" meta="{{ detail.resolveMeta }}" hint-size="100%,120px"></x-import>
               </sc-if>
-              <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ detail.bondTotal }}" at-risk="{{ detail.atRisk }}" protocol-fee="0.000003" hint-size="100%,150px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ detail.bondTotal }}" at-risk="{{ detail.atRisk }}" protocol-fee="{{ detail.protocolFee }}" hint-size="100%,150px"></x-import>
               <x-import component-from-global-scope="SGen_a65e11.ValidatorActivity" validators="{{ detail.validators }}" hint-size="100%,220px"></x-import>
               <x-import component-from-global-scope="SGen_a65e11.ReadTruthBlock" assertion-id="{{ detail.a.id }}" result="{{ detail.rtResult }}" hint-size="100%,200px"></x-import>
             </div>
@@ -304,6 +318,12 @@
             <div style="padding:26px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);display:flex;flex-direction:column;gap:20px">
               <x-import component-from-global-scope="SGen_a65e11.Textarea" label="Statement" required="{{ TRUE }}" show-count="{{ TRUE }}" max-length="{{ nMaxLen }}" value="{{ swear.stmt }}" on-change="{{ setStmt }}" placeholder="State a claim that can be settled by evidence…" hint-size="100%,120px"></x-import>
               <x-import component-from-global-scope="SGen_a65e11.Select" label="Resolution type" value="{{ swear.type }}" on-change="{{ setType }}" options="{{ swearTypes }}" hint-size="100%,70px"></x-import>
+              <sc-if value="{{ swear.isOnchain }}" hint-placeholder-val="{{ FALSE }}">
+                <x-import component-from-global-scope="SGen_a65e11.Textarea" label="ONCHAIN_METRIC spec (JSON)" mono="{{ TRUE }}" required="{{ TRUE }}" value="{{ swear.spec }}" on-change="{{ setSpec }}" error="{{ swear.specError }}" hint="Fields: chain, contract, function_sig, comparator, threshold, token_denominated" placeholder="{{ specPlaceholder }}" hint-size="100%,120px"></x-import>
+              </sc-if>
+              <sc-if value="{{ swear.showSources }}" hint-placeholder-val="{{ TRUE }}">
+                <x-import component-from-global-scope="SGen_a65e11.Input" label="Evidence source URL (https, optional)" mono="{{ TRUE }}" value="{{ swear.source }}" on-change="{{ setSource }}" placeholder="https://en.wikipedia.org/wiki/..." hint-size="100%,70px"></x-import>
+              </sc-if>
               <x-import component-from-global-scope="SGen_a65e11.Slider" label="Bond" value="{{ swear.bond }}" min="{{ sliderMin }}" max="{{ sliderMax }}" step="{{ sliderStep }}" on-change="{{ setBond }}" format="{{ fmtGen }}" hint-size="100%,60px"></x-import>
               <x-import component-from-global-scope="SGen_a65e11.Alert" tone="warning" title="Your bond is at risk" hint-size="100%,90px">If a bonded challenger wins consensus, {{ swear.bondLabel }} GEN is slashed. Unchallenged, it settles for free — zero LLM cost.</x-import>
               <div style="display:flex;justify-content:flex-end;gap:10px">
@@ -355,7 +375,7 @@
               </div>
               <div style="display:flex;flex-direction:column;gap:16px">
                 <div style="padding:22px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
-                  <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:16px">Consumer effect</div>
+                  <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:16px">Consumer effect · example (see consumer_escrow.py)</div>
                   <sc-for list="{{ rt.effects }}" as="ef" hint-placeholder-count="3">
                     <div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border-subtle)">
                       <i data-lucide="{{ ef.icon }}" style="width:16px;height:16px;color:{{ ef.color }}"></i>
@@ -407,36 +427,34 @@
             <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:600px;line-height:1.55">Independent validators run one round over pinned evidence and converge on a label. Weighted by stake; measured, not asserted.</p>
           </div>
           <div class="grid3" style="margin-bottom:22px">
-            <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Agreement" value="100" unit="%" caption="decisive & subjective tiers" size="sm" hint-size="100%,100px"></x-import></div>
-            <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Active validators" value="12" unit="nodes" caption="staked this epoch" size="sm" hint-size="100%,100px"></x-import></div>
+            <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Agreement" value="100" unit="%" caption="15/15 graded corpus (docs/FINALIZATION_RATE.md)" size="sm" hint-size="100%,100px"></x-import></div>
+            <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Validators / round" value="5" unit="nodes" caption="Bradbury default consensus set" size="sm" hint-size="100%,100px"></x-import></div>
             <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Rounds / dispute" value="1" unit="round" caption="paid by the loser's bond" size="sm" hint-size="100%,100px"></x-import></div>
           </div>
-          <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden">
-            <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-faint)">
-              <span>Validator</span><span style="text-align:right">Stake weight</span><span style="text-align:right">Agreement</span><span style="text-align:right">Rounds</span>
-            </div>
-            <sc-for list="{{ validators }}" as="v" hint-placeholder-count="6">
-              <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-top:1px solid var(--border-subtle);align-items:center">
-                <div style="display:flex;align-items:center;gap:10px">
-                  <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ true }}" hash="{{ v.id }}" size="xs" hint-size="22px,22px"></x-import>
-                  <span style="font-family:var(--font-mono);font-size:13px;color:var(--text-primary)">{{ v.id }}</span>
-                </div>
-                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">{{ v.weight }}</span>
-                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--pine-600)">{{ v.agreement }}</span>
-                <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">{{ v.rounds }}</span>
+          <sc-if value="{{ hasSessionVotes }}" hint-placeholder-val="{{ FALSE }}">
+            <sc-for list="{{ sessionVotes }}" as="sv" hint-placeholder-count="1">
+              <div style="margin-bottom:16px">
+                <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-bottom:8px">resolve · {{ sv.id }}</div>
+                <x-import component-from-global-scope="SGen_a65e11.ValidatorActivity" validators="{{ sv.votes }}" hint-size="100%,220px"></x-import>
               </div>
             </sc-for>
-          </div>
+          </sc-if>
+          <sc-if value="{{ noSessionVotes }}" hint-placeholder-val="{{ TRUE }}">
+            <x-import component-from-global-scope="SGen_a65e11.EmptyState" title="Per-dispute votes appear here" description="Validator votes are recorded per consensus round. Trigger a consensus round from a challenged assertion during this session and its vote breakdown will appear here. Historical votes are only reachable by transaction hash — SWORN does not fabricate a global validator feed." hint-size="100%,200px"></x-import>
+          </sc-if>
         </div>
       </sc-if>
 
       <!-- ============ WALLET / BONDS ============ -->
       <sc-if value="{{ isWallet }}" hint-placeholder-val="{{ false }}">
         <div class="screen" style="padding:28px 34px 56px;max-width:1120px">
-          <div style="margin-bottom:22px">
-            <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Account</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Bonds &amp; wallet</h1>
-            <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Native GEN custodied across your open positions. The economics are the product — every number is load-bearing.</p>
+          <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:22px">
+            <div>
+              <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Account</div>
+              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Bonds &amp; wallet</h1>
+              <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Native GEN custodied across your open positions. Claiming records a settlement intent on-chain; GEN is delivered by the payout relayer.</p>
+            </div>
+            <x-import component-from-global-scope="SGen_a65e11.Button" variant="secondary" on-click="{{ connectWallet }}" hint-size="170px,40px">{{ walletBtnLabel }}</x-import>
           </div>
           <div class="grid3" style="margin-bottom:22px">
             <div style="padding:22px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)"><x-import component-from-global-scope="SGen_a65e11.Stat" label="Available" value="{{ wallet.available }}" unit="GEN" caption="spendable balance" size="md" hint-size="100%,110px"></x-import></div>
@@ -620,75 +638,383 @@ class Component extends DCLogic {
   state = {
     route: "dashboard",
     tab: "open",
-    listState: "data",
-    detailId: "0x8666…F3Cd",
+    listState: "loading",     // loading | data | empty | error (driven by real fetches)
+    detailId: null,
     modal: null,
     toast: null,
-    swear: { stmt: "", bond: 0.039, type: "ONCHAIN_METRIC" },
-    rtQuery: "0x9d7e…7b31",
-    rtActive: "0x9d7e…7b31",
-    notif: { challenges: true, settlements: true, digest: false },
+    swear: { stmt: "", bond: 0.039, type: "ONCHAIN_METRIC", spec: "", source: "" },
+    rtQuery: "",
+    rtActive: "",
+    account: null,            // connected wallet address (null until connect)
+    notif: { challenges: true, settlements: true, digest: false }, // client-local prefs
+    // ---- live server state (hydrated from the chain) ----
+    params: null,             // params() view
+    records: [],              // array of get_assertion() records
+    detailRec: null,          // get_assertion for detailId
+    detailSummary: null,      // dispute_summary for detailId
+    detailTruth: null,        // read_truth for detailId
+    balance: null,            // connected account balance (wei string)
+    rt: null,                 // read_truth explorer result
+    resolveProgress: null,    // {phase, elapsed} while a resolve runs
+    sessionVotes: [],         // [{id, votes:[{id,vote,weight}]}] for session-initiated resolves
+    txlog: [],                // local journal of this session's writes
   };
 
+  // -------------------------------------------------------------- lifecycle
   componentDidMount() {
+    this.C = window.SwornClient;
     try { const r = localStorage.getItem("sworn_console_route"); if (r) this.setState({ route: r }); } catch (e) {}
+    try { this.setState({ txlog: JSON.parse(localStorage.getItem("sworn_txlog") || "[]") }); } catch (e) {}
+    this._pollers = {};
+    this._vis = () => { if (document.hidden) this.stopAllPolling(); else this.startRoutePolling(this.state.route); };
+    document.addEventListener("visibilitychange", this._vis);
+    this.hydrate();
+    this.startRoutePolling(this.state.route);
     this.icons();
+  }
+  componentWillUnmount() {
+    this.stopAllPolling();
+    document.removeEventListener("visibilitychange", this._vis);
   }
   componentDidUpdate() { this.icons(); }
   icons() { setTimeout(() => { try { window.lucide && window.lucide.createIcons(); } catch (e) {} }, 30); }
 
+  // -------------------------------------------------------------- helpers
+  short(a) { if (!a) return "—"; const s = String(a); return s.length > 12 ? s.slice(0, 6) + "…" + s.slice(-4) : s; }
+  gen(wei) { try { return this.C.fmtGen(wei); } catch (e) { return "0.000000"; } }
+  gen3(wei) { const g = this.gen(wei); return g.slice(0, g.indexOf(".") + 4); }
+  uiLabel(status) {
+    return ({ PENDING: "pending", CHALLENGED: "challenged", RESOLVING: "challenged",
+      RESOLVED_TRUE: "true", RESOLVED_FALSE: "false", RESOLVED_UNRESOLVABLE: "unresolvable" })[status] || "pending";
+  }
+  relTime(ts) {
+    if (!ts) return "—";
+    const d = Math.floor(Date.now() / 1000) - Number(ts);
+    if (d < 0) return "just now";
+    if (d < 60) return d + "s ago";
+    if (d < 3600) return Math.floor(d / 60) + "m ago";
+    if (d < 86400) return Math.floor(d / 3600) + "h ago";
+    return Math.floor(d / 86400) + "d ago";
+  }
+  isOpen(r) { return r.status === "PENDING" || r.status === "CHALLENGED" || r.status === "RESOLVING"; }
+  isSettled(r) { return r.status && r.status.startsWith("RESOLVED_"); }
+
+  // -------------------------------------------------------------- hydration
+  async hydrate() {
+    if (!this.C) { this.setState({ listState: "error" }); return; }
+    try {
+      const params = await this.C.getParams();
+      const ids = await this.C.listAssertions("");
+      const records = ids.length ? await this.C.getAssertionsBatch(ids) : [];
+      records.sort((a, b) => Number(b.created_ts) - Number(a.created_ts));
+      this.setState({ params, records, listState: records.length ? "data" : "empty" });
+    } catch (e) {
+      console.error("hydrate failed", e);
+      this.setState({ listState: "error" });
+    }
+  }
+  async refreshDetail(id) {
+    if (!this.C || !id) return;
+    try {
+      const [rec, summary, truth] = await Promise.all([
+        this.C.getAssertion(id).catch(() => null),
+        this.C.getDisputeSummary(id).catch(() => null),
+        this.C.readTruth(id).catch(() => null),
+      ]);
+      this.setState({ detailRec: rec, detailSummary: summary, detailTruth: truth });
+    } catch (e) { console.error("detail refresh failed", e); }
+  }
+  async refreshBalance() {
+    if (!this.C || !this.state.account) return;
+    try { this.setState({ balance: (await this.C.getBalance(this.state.account)).toString() }); } catch (e) {}
+  }
+
+  // -------------------------------------------------------------- polling
+  startRoutePolling(route) {
+    this.stopAllPolling();
+    if (document.hidden) return;
+    if (route === "dashboard" || route === "assertions" || route === "activity") {
+      this._pollers.list = setInterval(() => this.hydrate(), 20000);
+    } else if (route === "detail") {
+      this._pollers.detail = setInterval(() => {
+        this.refreshDetail(this.state.detailId);
+        if (this.state.detailRec && this.isSettled(this.state.detailRec)) this.stopPolling("detail");
+      }, 5000);
+    } else if (route === "wallet") {
+      this._pollers.list = setInterval(() => this.hydrate(), 30000);
+      this._pollers.bal = setInterval(() => this.refreshBalance(), 30000);
+    }
+  }
+  stopPolling(k) { if (this._pollers[k]) { clearInterval(this._pollers[k]); delete this._pollers[k]; } }
+  stopAllPolling() { for (const k in this._pollers) clearInterval(this._pollers[k]); this._pollers = {}; }
+
+  // -------------------------------------------------------------- nav
   go(route) {
     this.setState({ route, modal: null });
     try { localStorage.setItem("sworn_console_route", route); } catch (e) {}
     const m = document.querySelector("main"); if (m) m.scrollTop = 0;
+    this.startRoutePolling(route);
+    if (route === "wallet") { this.refreshBalance(); this.hydrate(); }
   }
   showToast(msg, icon, color) {
     this.setState({ toast: { msg, icon: icon || "check", color: color || "var(--pine-500)" } });
-    clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 2800);
+    clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 3200);
+  }
+  openAssertion(id) {
+    this.setState({ route: "detail", detailId: id, detailRec: null, detailSummary: null, detailTruth: null });
+    const m = document.querySelector("main"); if (m) m.scrollTop = 0;
+    this.refreshDetail(id);
+    this.startRoutePolling("detail");
+  }
+  journal(entry) {
+    const txlog = [{ ...entry, ts: Math.floor(Date.now() / 1000) }, ...this.state.txlog].slice(0, 40);
+    this.setState({ txlog });
+    try { localStorage.setItem("sworn_txlog", JSON.stringify(txlog)); } catch (e) {}
   }
 
-  openAssertion(id) { this.setState({ route: "detail", detailId: id }); const m = document.querySelector("main"); if (m) m.scrollTop = 0; }
+  // -------------------------------------------------------------- wallet
+  async connectWallet() {
+    if (!this.C) return;
+    try {
+      const addr = await this.C.ensureWallet();
+      this.setState({ account: addr });
+      try { localStorage.setItem("sworn_addr_hint", addr); } catch (e) {}
+      this.showToast("Wallet connected · " + this.short(addr), "wallet", "var(--pine-500)");
+      this.refreshBalance();
+    } catch (e) {
+      this.showToast(this.C.mapError(e && e.message), "alert-triangle", "var(--brick-500)");
+    }
+  }
+  requireWallet() {
+    if (this.state.account) return true;
+    this.connectWallet();
+    return false;
+  }
 
-  DATA() {
+  // -------------------------------------------------------------- writes
+  async pollWrite(hash, { onPhase } = {}) {
+    return this.C.pollTx(hash, { onTick: (status, code, elapsed) => onPhase && onPhase(status, code, elapsed) });
+  }
+
+  async submitSwear() {
+    if (!this.requireWallet()) return;
+    const S = this.state.swear;
+    const stmt = (S.stmt || "").trim();
+    if (!stmt) return;
+    const minBond = this.state.params ? Number(this.C.fmtGen(this.state.params.min_bond)) : 0.01;
+    if (S.bond < minBond) { this.showToast("Bond below minimum (" + minBond.toFixed(3) + " GEN + strikes)", "alert-triangle", "var(--brick-500)"); return; }
+    let specJson = "", sources = [];
+    if (S.type === "ONCHAIN_METRIC") {
+      try { JSON.parse(S.spec); } catch (e) { this.setState((s) => ({ swear: { ...s.swear, specError: "Spec is not valid JSON" } })); return; }
+      specJson = S.spec;
+    } else if (S.source && S.source.startsWith("https://")) {
+      sources = [S.source];
+    }
+    const bondWei = BigInt(Math.round(S.bond * 1e6)) * (10n ** 12n);
+    this.showToast("Submitting swear…", "loader", "var(--slate-500)");
+    try {
+      const hash = await this.C.swear({ statement: stmt, kind: S.type, sources, specJson, bondWei });
+      this.journal({ method: "swear", hash });
+      const res = await this.pollWrite(hash);
+      if (!res.ok) { this.showToast("Swear failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
+      await this.hydrate(); // verify-by-read: the new id must now appear
+      const mine = this.state.records.find((r) => r.statement === stmt);
+      this.setState({ modal: {
+        width: "440px", icon: "check", iconBg: "var(--pine-50)", iconColor: "var(--pine-600)", iconBorder: "var(--pine-100)",
+        title: "Statement sworn under bond", body: "Your statement is custodied and stands as TRUE for free through the challenge window. It settles automatically unless a bonded challenge arrives.",
+        showBond: true, bond: S.bond.toFixed(6), cancel: "Close", confirm: mine ? "Open assertion" : "View disputes", confirmVariant: "primary",
+        onConfirm: () => { this.setState({ modal: null, swear: { stmt: "", bond: 0.039, type: "ONCHAIN_METRIC", spec: "", source: "" } }); mine ? this.openAssertion(mine.id) : this.go("assertions"); },
+      } });
+      this.showToast("Sworn under bond", "shield-check", "var(--pine-500)");
+    } catch (e) {
+      this.showToast(this.C.mapError(e && e.message), "alert-triangle", "var(--brick-500)");
+    }
+  }
+
+  openChallenge() {
+    const r = this.state.detailRec;
+    if (!r) return;
+    if (!this.requireWallet()) return;
+    this.setState({ modal: {
+      width: "460px", icon: "gavel", iconBg: "var(--brick-50)", iconColor: "var(--brick-600)", iconBorder: "var(--brick-100)",
+      title: "Challenge this assertion", body: "You stake your own GEN against the claim, at least equal to the asserter's bond. If consensus rules against you it is slashed; if you win, the asserter's bond is paid to you minus the protocol fee.",
+      showBond: true, bond: this.gen(r.bond), cancel: "Cancel", confirm: "Bond challenge", confirmVariant: "danger",
+      onConfirm: () => { this.setState({ modal: null }); this.doChallenge(r.id, BigInt(r.bond)); },
+    } });
+  }
+  async doChallenge(id, bondWei) {
+    this.showToast("Submitting challenge…", "loader", "var(--slate-500)");
+    try {
+      const hash = await this.C.challenge({ id, bondWei });
+      this.journal({ method: "challenge", hash, assertionId: id });
+      const res = await this.pollWrite(hash);
+      if (!res.ok) { this.showToast("Challenge failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
+      await this.refreshDetail(id);
+      this.showToast("Challenge bonded · you can now trigger consensus", "gavel", "var(--brick-500)");
+    } catch (e) { this.showToast(this.C.mapError(e && e.message), "alert-triangle", "var(--brick-500)"); }
+  }
+
+  async doFinalize(id) {
+    if (!this.requireWallet()) return;
+    this.showToast("Finalizing…", "loader", "var(--slate-500)");
+    try {
+      const hash = await this.C.finalizeUnchallenged(id);
+      this.journal({ method: "finalize", hash, assertionId: id });
+      const res = await this.pollWrite(hash);
+      if (!res.ok) { this.showToast("Finalize failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
+      await this.refreshDetail(id);
+      this.showToast("Finalized unchallenged — settled TRUE at zero consensus cost", "check", "var(--pine-500)");
+    } catch (e) { this.showToast(this.C.mapError(e && e.message), "alert-triangle", "var(--brick-500)"); }
+  }
+
+  async doResolve(id) {
+    if (!this.requireWallet()) return;
+    await this.C.warmProxy();
+    this.setState({ resolveProgress: { phase: "Submitting", elapsed: 0 } });
+    try {
+      const hash = await this.C.resolve(id);
+      this.journal({ method: "resolve", hash, assertionId: id });
+      const res = await this.pollWrite(hash, {
+        onPhase: (status, code, elapsed) => this.setState({ resolveProgress: { phase: status || "…", elapsed } }),
+      });
+      this.setState({ resolveProgress: null });
+      await this.captureVotes(id, hash);
+      await this.refreshDetail(id);
+      const rec = this.state.detailRec;
+      if (rec && this.isSettled(rec)) {
+        this.showToast("Resolved · " + this.uiLabel(rec.status).toUpperCase(), "check", "var(--pine-500)");
+      } else {
+        this.showToast("Consensus could not converge — you can retry resolve.", "alert-triangle", "var(--ochre-500)");
+      }
+    } catch (e) {
+      this.setState({ resolveProgress: null });
+      this.showToast(this.C.mapError(e && e.message), "alert-triangle", "var(--brick-500)");
+    }
+  }
+  async captureVotes(id, hash) {
+    try {
+      const tx = await this.C.getTxDetail(hash);
+      const round = tx && tx.consensus_data;
+      const votesObj = round && round.votes;
+      if (votesObj && typeof votesObj === "object") {
+        const votes = Object.entries(votesObj).map(([addr, v]) => ({
+          id: this.short(addr),
+          vote: String(v).toLowerCase().includes("agree") && !String(v).toLowerCase().includes("dis") ? "true" : "false",
+          weight: "",
+        }));
+        if (votes.length) this.setState((s) => ({ sessionVotes: [{ id: this.short(id), votes }, ...s.sessionVotes].slice(0, 6) }));
+      }
+    } catch (e) { /* votes are best-effort */ }
+  }
+
+  async claimBond(id) {
+    if (!this.requireWallet()) return;
+    this.showToast("Recording claim…", "loader", "var(--slate-500)");
+    try {
+      const hash = await this.C.claimBond(id);
+      this.journal({ method: "claim", hash, assertionId: id });
+      const res = await this.pollWrite(hash);
+      if (!res.ok) { this.showToast("Claim failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
+      await this.hydrate();
+      this.showToast("Claim recorded — GEN is delivered by the payout relayer", "coins", "var(--pine-500)");
+    } catch (e) { this.showToast(this.C.mapError(e && e.message), "alert-triangle", "var(--brick-500)"); }
+  }
+
+  async runRt(idOverride) {
+    const id = String(idOverride || this.state.rtQuery || "").trim();
+    if (!id) return;
+    this.setState({ rtActive: id, rt: { loading: true } });
+    try {
+      const truth = await this.C.readTruth(id);
+      if (!truth || !truth.found) { this.setState({ rt: { found: false, missing: true } }); return; }
+      let statement = "", sworn = "";
+      try { const rec = await this.C.getAssertion(id); statement = rec.statement; sworn = this.relTime(rec.resolved_ts || rec.created_ts); } catch (e) {}
+      const label = this.uiLabel(truth.status);
+      const effects = label === "true"
+        ? [ { icon: "check", color: "var(--pine-600)", label: "Escrow gate", value: "RELEASED" }, { icon: "lock-open", color: "var(--pine-600)", label: "State", value: "unlocked" } ]
+        : label === "false"
+        ? [ { icon: "x", color: "var(--brick-600)", label: "Escrow gate", value: "REFUNDED" }, { icon: "corner-up-left", color: "var(--brick-600)", label: "Funds", value: "returned" } ]
+        : [ { icon: "minus", color: "var(--text-muted)", label: "Escrow gate", value: "HELD" }, { icon: "lock", color: "var(--text-muted)", label: "State", value: truth.resolved ? "no-op" : "unresolved" } ];
+      this.setState({ rt: { found: true, missing: false, id: this.short(id), statement, label, sworn, effects } });
+    } catch (e) {
+      this.setState({ rt: { found: false, missing: true } });
+    }
+  }
+
+  // A card view-model from a live get_assertion record.
+  cardOf(r) {
     return {
-      account: "0xAB12…c4f9",
-      assertions: [
-        { id: "0x8666…F3Cd", label: "challenged", statement: "ETH/USD exceeded 4000 at block 4221908.", bond: "0.039000", window: "2h 14m left", asserter: "0xAB12…c4", challenger: "0xEF56…b1", type: "ONCHAIN_METRIC", sworn: "21:44 UTC" },
-        { id: "0x41ba…09c2", label: "pending", statement: "The GenLayer Bradbury testnet produced a block within the last 60 seconds.", bond: "0.020000", window: "5h 02m left", asserter: "0x7788…2a", type: "ONCHAIN_METRIC", sworn: "19:31 UTC" },
-        { id: "0x9d7e…7b31", label: "true", statement: "Anthropic published the Claude 4 model card on 2025-05-22.", bond: "0.039000", window: "Finalized", asserter: "0xCD34…9f", type: "WEB_EVENT", sworn: "2d ago" },
-        { id: "0x2f10…be44", label: "false", statement: "The USDC contract was paused on Ethereum mainnet on 2025-06-01.", bond: "0.050000", window: "Finalized", asserter: "0x55aa…10", type: "WEB_EVENT", sworn: "3d ago" },
-        { id: "0xc4d9…1a07", label: "unresolvable", statement: "The 2025 GenLayer hackathon was the most influential crypto event of the year.", bond: "0.010000", window: "Finalized", asserter: "0x9f21…7c", type: "WEB_EVENT", sworn: "4d ago" },
-      ],
+      id: this.short(r.id),
+      fullId: r.id,
+      label: this.uiLabel(r.status),
+      statement: r.statement,
+      bond: this.gen(r.bond),
+      window: this.windowLabel(r),
+      asserter: this.short(r.asserter),
+      type: r.kind,
+      sworn: this.relTime(r.created_ts),
+      open: () => this.openAssertion(r.id),
     };
   }
+  windowLabel(r) {
+    if (this.isSettled(r)) return "Finalized";
+    const left = Number(r.challenge_deadline_ts) - Math.floor(Date.now() / 1000);
+    if (left <= 0) return r.status === "PENDING" ? "Window closed" : "In consensus";
+    const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60);
+    return (h > 0 ? h + "h " : "") + m + "m left";
+  }
 
-  buildDetail(id) {
-    const D = this.DATA();
-    const a = D.assertions.find((x) => x.id === id) || D.assertions[0];
-    const live = a.label === "challenged" || a.label === "pending";
-    const settled = !live;
-    const rtResult = a.label === "false" ? "false" : a.label === "unresolvable" ? "unresolvable" : "true";
+  buildDetail() {
+    const r = this.state.detailRec;
+    if (!r) return { loading: true, a: { id: this.short(this.state.detailId), label: "pending", type: "" }, steps: [], evidence: [], settlement: null };
+    const settled = this.isSettled(r);
+    const challenged = r.status === "CHALLENGED" || r.status === "RESOLVING";
+    const windowClosed = Number(r.challenge_deadline_ts) <= Math.floor(Date.now() / 1000);
+    const label = this.uiLabel(r.status);
+    const sum = this.state.detailSummary;
+    const feeBps = this.state.params ? Number(this.state.params.challenge_fee_bps) : 500;
+
+    const stepDone = settled ? 6 : challenged ? 3 : 1;
     const steps = [
-      { title: "Sworn under bond", desc: a.bond + " GEN custodied into the contract", time: "t0 · " + a.sworn },
-      { title: "Optimistic window", desc: "Stands as TRUE for free — zero LLM cost", time: "+0s" },
-      { title: "Bonded challenge", desc: live ? "Challenger stakes " + a.bond + " GEN against the claim" : "Challenged within the window", time: "+6h 12m" },
-      { title: "Consensus round", desc: "Validators converge on a label over pinned evidence", time: settled ? "done" : "now" },
+      { title: "Sworn under bond", desc: this.gen(r.bond) + " GEN custodied into the contract", time: this.relTime(r.created_ts) },
+      { title: "Optimistic window", desc: "Stands as TRUE for free — zero LLM cost", time: settled || challenged ? "elapsed" : this.windowLabel(r) },
+      { title: "Bonded challenge", desc: r.challenger && r.challenger !== "0x0000000000000000000000000000000000000000" ? "Challenger staked " + this.gen(r.challenger_bond) + " GEN" : "No challenge yet", time: challenged || settled ? "bonded" : "—" },
+      { title: "Consensus round", desc: "Validators converge on a label over pinned evidence", time: settled ? "done" : challenged ? "ready" : "—" },
       { title: "Slash the loser", desc: "Loser's bond slashed; protocol keeps a fee", time: settled ? "settled" : "pending", tone: "slash" },
       { title: "read_truth()", desc: "Consumers read the settled fact to gate escrow", time: settled ? "readable" : "pending" },
     ];
+
+    const sources = (r.sources || []).map((u, i) => ({ excerpt: u, url: u, href: u, weight: i === 0 ? "asserter source" : "source" }));
+    const evidence = settled && r.reason
+      ? [{ excerpt: r.reason, url: r.kind === "ONCHAIN_METRIC" ? "eth_call · block-pinned via proxy" : "consensus rationale", weight: "reason" }, ...sources]
+      : sources;
+
+    const settlement = settled && sum && (label === "true" || label === "false") ? {
+      winner: this.short(sum.winner), loser: this.short(sum.loser),
+      winnerDelta: this.gen(label === "true" ? r.payout_asserter : r.payout_challenger),
+      loserDelta: this.gen(sum.slashed_amount),
+      slashed: this.gen(sum.slashed_amount), protocolFee: this.gen(sum.protocol_fee),
+    } : null;
+
+    const total = Number(r.challenge_deadline_ts) - Number(r.created_ts);
+    const remaining = Math.max(0, Number(r.challenge_deadline_ts) - Math.floor(Date.now() / 1000));
     return {
-      a, live, settled, rtResult,
-      challenger: a.challenger || "—",
-      current: settled ? 6 : 3,
-      steps,
-      resolveMeta: "Settled · block 4221908 · 1 round",
-      bondTotal: settled ? a.bond : (parseFloat(a.bond) * 2).toFixed(6),
-      atRisk: parseFloat(a.bond),
-      evidence: [
-        { excerpt: "Block 4221908 header: ETH/USD Chainlink feed read 4013.72 at the pinned block.", url: "explorer-bradbury.genlayer.com/block/4221908", weight: "pinned" },
-        { excerpt: "eth_call to the aggregator (block-pinned) returned 401372000000 (8 decimals).", url: "eth_call · aggregator.latestAnswer()", weight: "primary" },
-      ],
-      settlement: { winner: "0xAB12…c4", loser: "0xEF56…b1", winnerDelta: "0.039000", loserDelta: "0.039003", slashed: "0.039000", protocolFee: "0.000003" },
+      a: this.cardOf(r), live: !settled, settled, challenged,
+      canChallenge: r.status === "PENDING" && !windowClosed,
+      canFinalize: r.status === "PENDING" && windowClosed,
+      canResolve: r.status === "CHALLENGED",
+      rtResult: label === "false" ? "false" : label === "unresolvable" ? "unresolvable" : "true",
+      challenger: this.short(r.challenger) === "—" ? "—" : this.short(r.challenger),
+      current: stepDone, steps,
+      resolveMeta: settled ? (r.reason || ("Settled · " + label.toUpperCase())) : "Awaiting consensus",
+      bondTotal: this.gen(BigInt(r.bond) + BigInt(r.challenger_bond || 0)),
+      atRisk: Number(this.gen(r.bond)),
+      protocolFee: sum ? this.gen(sum.protocol_fee) : "0.000000",
+      evidence, settlement,
+      cwRemaining: remaining, cwTotal: total > 0 ? total : 1, cwClosed: windowClosed || settled,
+      cwLabel: settled ? "Finalized" : this.windowLabel(r),
+      cwStart: "Sworn " + this.relTime(r.created_ts), cwEnd: windowClosed ? "Window closed" : "",
+      validators: [],
     };
   }
 
@@ -727,15 +1053,18 @@ class Component extends DCLogic {
   }
 
   renderVals() {
+    this.C = this.C || window.SwornClient;   // render can run before componentDidMount
     const S = this.state;
-    const D = this.DATA();
     const route = S.route;
-    const openFn = (a) => Object.assign({}, a, { open: () => this.openAssertion(a.id) });
+    const recs = S.records || [];
+    const me = S.account ? S.account.toLowerCase() : null;
+
+    const openCount = recs.filter((r) => this.isOpen(r)).length;
 
     const navGroups = [
       { title: "Protocol", items: [
         this.navItem("dashboard", "Overview", "layout-dashboard"),
-        this.navItem("assertions", "Assertions", "file-check", "43"),
+        this.navItem("assertions", "Assertions", "file-check", String(recs.length || 0)),
         this.navItem("validators", "Validators", "network"),
         this.navItem("activity", "Activity", "activity"),
       ] },
@@ -763,63 +1092,74 @@ class Component extends DCLogic {
       } };
     });
 
-    // assertions filtering
-    const open = D.assertions.filter((a) => a.label === "challenged" || a.label === "pending");
-    const settled = D.assertions.filter((a) => ["true", "false", "unresolvable"].includes(a.label));
-    const list = S.tab === "open" ? open : S.tab === "settled" ? settled : D.assertions;
-    const filteredAssertions = list.map(openFn);
+    // assertions filtering (live records → card view-models)
+    const openRecs = recs.filter((r) => this.isOpen(r));
+    const settledRecs = recs.filter((r) => this.isSettled(r));
+    const listRecs = S.tab === "open" ? openRecs : S.tab === "settled" ? settledRecs : recs;
+    const filteredAssertions = listRecs.map((r) => this.cardOf(r));
 
-    const detail = this.buildDetail(S.detailId);
+    const detail = this.buildDetail();
 
-    // read_truth lookup
-    const rtA = D.assertions.find((a) => a.id === S.rtActive && ["true", "false", "unresolvable"].includes(a.label));
-    const rtEffects = rtA ? (rtA.label === "true"
-      ? [ { icon: "check", color: "var(--pine-600)", label: "Escrow gate", value: "RELEASED" }, { icon: "coins", color: "var(--bronze-600)", label: "Payout", value: "0.039 GEN" }, { icon: "lock-open", color: "var(--pine-600)", label: "State", value: "unlocked" } ]
-      : rtA.label === "false"
-      ? [ { icon: "x", color: "var(--brick-600)", label: "Escrow gate", value: "REFUNDED" }, { icon: "corner-up-left", color: "var(--brick-600)", label: "Funds", value: "returned" }, { icon: "lock", color: "var(--text-muted)", label: "State", value: "held" } ]
-      : [ { icon: "minus", color: "var(--text-muted)", label: "Escrow gate", value: "HELD" }, { icon: "help-circle", color: "var(--text-muted)", label: "Label", value: "UNRESOLVABLE" }, { icon: "lock", color: "var(--text-muted)", label: "State", value: "no-op" } ]) : [];
-    const rt = rtA
-      ? { found: true, missing: false, id: rtA.id, statement: rtA.statement, label: rtA.label, sworn: rtA.sworn, effects: rtEffects }
-      : { found: false, missing: true };
+    // read_truth explorer — live read against the queried id
+    const rt = S.rt || { found: false, missing: false, idle: true };
 
-    const activity = [
-      { icon: "gavel", bg: "var(--ochre-50)", color: "var(--ochre-600)", border: "var(--ochre-100)", title: "Challenge bonded", body: "on ETH/USD exceeded 4000 at block 4221908.", meta: "0xEF56…b1 staked 0.039000 GEN", time: "2m ago" },
-      { icon: "shield-check", bg: "var(--bronze-100)", color: "var(--bronze-600)", border: "var(--bronze-100)", title: "Statement sworn", body: "The Bradbury testnet produced a block within 60s.", meta: "0x7788…2a bonded 0.020000 GEN", time: "31m ago" },
-      { icon: "check", bg: "var(--pine-50)", color: "var(--pine-600)", border: "var(--pine-100)", title: "Consensus TRUE", body: "Claude 4 model card published 2025-05-22.", meta: "5 validators · 1 round · unanimous", time: "2h ago" },
-      { icon: "x", bg: "var(--brick-50)", color: "var(--brick-600)", border: "var(--brick-100)", title: "Consensus FALSE", body: "USDC paused on mainnet 2025-06-01.", meta: "loser slashed 0.050000 GEN · fee 0.000003", time: "3h ago" },
-      { icon: "code", bg: "var(--slate-50)", color: "var(--slate-600)", border: "var(--slate-100)", title: "read_truth() consumed", body: "by consumer_escrow → RELEASED.", meta: "balance-delta verified +0.039000 GEN", time: "5h ago" },
-      { icon: "minus", bg: "var(--ink-100)", color: "var(--text-muted)", border: "var(--border-subtle)", title: "Consensus UNRESOLVABLE", body: "subjective hackathon claim.", meta: "ambiguous tier · both bonds returned", time: "1d ago" },
-    ];
+    // activity — derived from live records (recent settlements) + this session's tx journal
+    const settledByTime = [...settledRecs].sort((a, b) => Number(b.resolved_ts) - Number(a.resolved_ts)).slice(0, 6);
+    const iconFor = (label) => label === "true" ? { i: "check", bg: "var(--pine-50)", c: "var(--pine-600)", b: "var(--pine-100)" }
+      : label === "false" ? { i: "x", bg: "var(--brick-50)", c: "var(--brick-600)", b: "var(--brick-100)" }
+      : { i: "minus", bg: "var(--ink-100)", c: "var(--text-muted)", b: "var(--border-subtle)" };
+    const activity = settledByTime.map((r) => {
+      const label = this.uiLabel(r.status), ic = iconFor(label);
+      return { icon: ic.i, bg: ic.bg, color: ic.c, border: ic.b,
+        title: "Consensus " + label.toUpperCase(),
+        body: r.statement.length > 70 ? r.statement.slice(0, 70) + "…" : r.statement,
+        meta: (label === "unresolvable" ? "both bonds slashed a fee" : "loser slashed " + this.gen(r.bond) + " GEN") + " · " + r.kind,
+        time: this.relTime(r.resolved_ts), open: () => this.openAssertion(r.id) };
+    });
+    const yourActivity = (S.txlog || []).map((t) => ({
+      icon: t.method === "swear" ? "shield-check" : t.method === "challenge" ? "gavel" : t.method === "resolve" ? "network" : t.method === "claim" ? "coins" : "check",
+      bg: "var(--surface-sunken)", color: "var(--text-secondary)", border: "var(--border-subtle)",
+      title: "Your " + t.method + "()", body: t.assertionId ? this.short(t.assertionId) : this.short(t.hash),
+      meta: "tx " + this.short(t.hash), time: this.relTime(t.ts) }));
 
-    const validators = [
-      { id: "0xAB12…c4f9", weight: "0.21", agreement: "100%", rounds: "128" },
-      { id: "0xCD34…9f02", weight: "0.18", agreement: "100%", rounds: "121" },
-      { id: "0x7788…2a55", weight: "0.14", agreement: "99.2%", rounds: "117" },
-      { id: "0x1c9b…44de", weight: "0.11", agreement: "100%", rounds: "104" },
-      { id: "0xEF56…b103", weight: "0.09", agreement: "97.8%", rounds: "98" },
-      { id: "0x55aa…1077", weight: "0.07", agreement: "100%", rounds: "83" },
-    ];
+    // validators — honest scope: static consensus-set info + session-initiated resolve votes only
+    const validators = [];
 
+    // wallet — live: filter records where the connected address is a party
+    const myBonds = me ? recs.filter((r) => r.asserter.toLowerCase() === me || (r.challenger && r.challenger.toLowerCase() === me)) : [];
+    let bondedWei = 0n, atRiskWei = 0n, claimableWei = 0n;
+    for (const r of myBonds) {
+      const isAsserter = r.asserter.toLowerCase() === me;
+      const myStake = BigInt(isAsserter ? r.bond : (r.challenger_bond || 0));
+      if (this.isOpen(r)) { bondedWei += myStake; atRiskWei += myStake; }
+      if (this.isSettled(r) && !r.payout_claimed) {
+        const owed = BigInt(isAsserter ? r.payout_asserter : r.payout_challenger);
+        if (owed > 0n) claimableWei += owed;
+      }
+    }
     const wallet = {
-      available: "8.204", bonded: "0.118", claimable: "0.078",
-      bonds: [
-        { id: "0x8666…F3Cd", statement: "ETH/USD exceeded 4000 at block 4221908.", bond: "0.039000", atRisk: "0.039000", riskColor: "var(--brick-600)", label: "challenged" },
-        { id: "0x41ba…09c2", statement: "Bradbury produced a block within 60s.", bond: "0.020000", atRisk: "0.000000", riskColor: "var(--text-muted)", label: "pending" },
-        { id: "0x9d7e…7b31", statement: "Claude 4 model card published 2025-05-22.", bond: "0.039000", atRisk: "0.000000", riskColor: "var(--pine-600)", label: "true" },
-      ].map((b) => Object.assign({}, b, { open: () => this.openAssertion(b.id) })),
+      available: S.balance ? this.gen3(S.balance) : (me ? "…" : "—"),
+      bonded: this.gen3(bondedWei), claimable: this.gen3(claimableWei),
+      bonds: myBonds.map((r) => {
+        const isAsserter = r.asserter.toLowerCase() === me;
+        const owed = this.isSettled(r) && !r.payout_claimed ? BigInt(isAsserter ? r.payout_asserter : r.payout_challenger) : 0n;
+        return {
+          id: this.short(r.id), fullId: r.id, statement: r.statement.length > 52 ? r.statement.slice(0, 52) + "…" : r.statement,
+          bond: this.gen(isAsserter ? r.bond : r.challenger_bond),
+          atRisk: this.isOpen(r) ? this.gen(isAsserter ? r.bond : r.challenger_bond) : "0.000000",
+          riskColor: this.isOpen(r) ? "var(--brick-600)" : owed > 0n ? "var(--pine-600)" : "var(--text-muted)",
+          label: this.uiLabel(r.status), claimable: owed > 0n,
+          open: () => this.openAssertion(r.id),
+          claim: owed > 0n ? () => this.claimBond(r.id) : null,
+        };
+      }),
       txCols: [
         { key: "time", header: "Time", mono: true },
         { key: "event", header: "Event" },
         { key: "id", header: "Assertion", mono: true },
-        { key: "amount", header: "Amount", num: true, mono: true, align: "right" },
+        { key: "hash", header: "Tx", mono: true },
       ],
-      txRows: [
-        { time: "21:44", event: "swear() bond", id: "0x8666…F3Cd", amount: "−0.039000" },
-        { time: "19:31", event: "swear() bond", id: "0x41ba…09c2", amount: "−0.020000" },
-        { time: "2d", event: "claim_bond() win", id: "0x9d7e…7b31", amount: "+0.078000" },
-        { time: "3d", event: "slash (loser)", id: "0x2f10…be44", amount: "−0.050000" },
-        { time: "4d", event: "bond returned", id: "0xc4d9…1a07", amount: "+0.010000" },
-      ],
+      txRows: (S.txlog || []).map((t) => ({ time: this.relTime(t.ts), event: t.method + "()", id: t.assertionId ? this.short(t.assertionId) : "—", hash: this.short(t.hash) })),
     };
 
     const apiRows = [
@@ -845,18 +1185,19 @@ class Component extends DCLogic {
     const bondLabel = S.swear.bond.toFixed(3);
     const bondFull = S.swear.bond.toFixed(6);
 
+    const minBondGen = S.params ? Number(this.C.fmtGen(S.params.min_bond)) : 0.01;
     return {
-      account: D.account,
+      account: S.account || "Not connected — connect a wallet to write",
       TRUE: true, FALSE: false,
-      nMaxLen: 280, nTwo: 2, nZero: 0,
-      sliderMin: 0.01, sliderMax: 0.2, sliderStep: 0.001,
-      cwRem: 2.23, cwTotal: 24,
+      nMaxLen: 600, nTwo: 2, nZero: 0,
+      sliderMin: Math.max(0.01, minBondGen), sliderMax: 0.5, sliderStep: 0.001,
+      specPlaceholder: '{"chain":"ethereum-mainnet","contract":"0xA0b8…eB48","function_sig":"totalSupply()","comparator":">=","threshold":"1000000000000","token_denominated":false}',
       navGroups, mobileNav,
       goHome: () => this.go("dashboard"),
       goAssertions: () => this.go("assertions"),
       goReadTruth: () => this.go("readtruth"),
       openSwear: () => this.go("swear"),
-      notifyDemo: () => this.showToast("3 unread — 1 challenge, 2 settlements", "bell", "var(--clay-500)"),
+      notifyDemo: () => this.showToast(openCount + " open dispute(s) on-chain", "bell", "var(--clay-500)"),
 
       isDashboard: route === "dashboard",
       isAssertions: route === "assertions",
@@ -870,15 +1211,15 @@ class Component extends DCLogic {
       isDocs: route === "docs",
       isSettings: route === "settings",
 
-      // dashboard
+      // dashboard — live aggregates; finalization/agreement are doc-sourced (static, with source)
       metrics: [
-        { label: "Bonds custodied", value: "12.84", unit: "GEN", delta: "+0.31", direction: "up", caption: "across 43 open disputes" },
-        { label: "Finalization rate", value: "100", unit: "%", caption: "15/15 graded corpus" },
-        { label: "Agreement", value: "100", unit: "%", caption: "decisive & subjective tiers" },
-        { label: "Protocol fees", value: "0.041", unit: "GEN", caption: "kept, last 30d" },
+        { label: "Bonds custodied", value: this.gen3(recs.reduce((n, r) => n + (this.isOpen(r) ? BigInt(r.bond) + BigInt(r.challenger_bond || 0) : 0n), 0n)), unit: "GEN", caption: "across " + openCount + " open dispute(s)" },
+        { label: "Assertions", value: String(recs.length), unit: "total", caption: settledRecs.length + " settled · " + openCount + " open" },
+        { label: "Finalization", value: "100", unit: "%", caption: "15/15 graded corpus (docs)" },
+        { label: "Protocol fees", value: S.params ? this.gen3(S.params.protocol_fees) : "0.000", unit: "GEN", caption: "kept to date" },
       ],
-      openPreview: open.map(openFn),
-      settledPreview: settled.map(openFn),
+      openPreview: openRecs.slice(0, 3).map((r) => this.cardOf(r)),
+      settledPreview: settledRecs.slice(0, 4).map((r) => this.cardOf(r)),
       lifecycle: [
         { name: "swear", desc: "post under bond", dot: this.dotStyle("var(--bronze-500)") },
         { name: "optimistic window", desc: "TRUE for free", dot: this.dotStyle("var(--slate-500)") },
@@ -892,77 +1233,65 @@ class Component extends DCLogic {
       tab: S.tab,
       setTab: (v) => this.setState({ tab: v }),
       assertTabs: [
-        { value: "open", label: "Open disputes", count: open.length },
-        { value: "settled", label: "Settled", count: settled.length },
+        { value: "open", label: "Open disputes", count: openRecs.length },
+        { value: "settled", label: "Settled", count: settledRecs.length },
         { value: "all", label: "All" },
       ],
-      stateChips: [
-        this.chip("data", "data", S.listState, () => this.setState({ listState: "data" })),
-        this.chip("loading", "loading", S.listState, () => this.setState({ listState: "loading" })),
-        this.chip("empty", "empty", S.listState, () => this.setState({ listState: "empty" })),
-        this.chip("error", "error", S.listState, () => this.setState({ listState: "error" })),
-      ],
+      stateChips: [],
       showData: S.listState === "data",
       showLoading: S.listState === "loading",
       showEmpty: S.listState === "empty",
       showError: S.listState === "error",
       skeletons: [1, 2, 3],
       filteredAssertions,
-      retryLoad: () => { this.setState({ listState: "loading" }); setTimeout(() => this.setState({ listState: "data" }), 900); this.showToast("Reconnected to indexer", "check", "var(--pine-500)"); },
+      retryLoad: () => { this.setState({ listState: "loading" }); this.hydrate(); },
 
       // detail
       detail,
-      openChallenge: () => this.setState({ modal: {
-        width: "460px", icon: "gavel", iconBg: "var(--brick-50)", iconColor: "var(--brick-600)", iconBorder: "var(--brick-100)",
-        title: "Challenge this assertion", body: "You are staking your own GEN against the claim. If consensus rules against you, your bond is slashed. If you win, the asserter's bond is paid to you minus the protocol fee.",
-        showBond: true, bond: "0.039000", cancel: "Cancel", confirm: "Bond challenge", confirmVariant: "danger",
-        onConfirm: () => { this.setState({ modal: null }); this.showToast("Challenge bonded · consensus round queued", "gavel", "var(--brick-500)"); },
-      } }),
-      openSupport: () => this.setState({ modal: {
-        width: "460px", icon: "shield-check", iconBg: "var(--pine-50)", iconColor: "var(--pine-600)", iconBorder: "var(--pine-100)",
-        title: "Support this bond", body: "Add GEN to the asserter's side of the bond. You share in the payout if the claim is upheld, and share the slash if it is not.",
-        showBond: true, bond: "0.039000", cancel: "Cancel", confirm: "Add bond", confirmVariant: "primary",
-        onConfirm: () => { this.setState({ modal: null }); this.showToast("Bond added to assertion", "shield-check", "var(--pine-500)"); },
-      } }),
+      openChallenge: () => this.openChallenge(),
+      doResolve: () => this.doResolve(detail.a.fullId),
+      doFinalize: () => this.doFinalize(detail.a.fullId),
 
       // swear
-      swear: { stmt: S.swear.stmt, bond: S.swear.bond, type: S.swear.type, bondLabel, bondFull, previewStmt: S.swear.stmt || "Your statement will appear here.", disabled: !S.swear.stmt.trim() },
+      swear: {
+        stmt: S.swear.stmt, bond: S.swear.bond, type: S.swear.type,
+        isOnchain: S.swear.type === "ONCHAIN_METRIC",
+        showSources: S.swear.type === "WEB_EVENT",
+        spec: S.swear.spec, specError: S.swear.specError || "", source: S.swear.source || "",
+        bondLabel: S.swear.bond.toFixed(3), bondFull: S.swear.bond.toFixed(6),
+        previewStmt: S.swear.stmt || "Your statement will appear here.",
+        disabled: !S.swear.stmt.trim() || (S.swear.type === "ONCHAIN_METRIC" && !S.swear.spec.trim()),
+      },
       setStmt: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { stmt: e.target.value }) })),
       setType: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { type: e.target.value }) })),
       setBond: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { bond: +e.target.value }) })),
+      setSpec: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { spec: e.target.value, specError: "" }) })),
+      setSource: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { source: e.target.value }) })),
       fmtGen: (v) => (+v).toFixed(3) + " GEN",
       swearTypes: [
         { value: "ONCHAIN_METRIC", label: "ONCHAIN_METRIC — read chain state" },
         { value: "WEB_EVENT", label: "WEB_EVENT — text-rendered evidence" },
       ],
-      submitSwear: () => { this.setState({ modal: {
-        width: "440px", icon: "check", iconBg: "var(--pine-50)", iconColor: "var(--pine-600)", iconBorder: "var(--pine-100)",
-        title: "Statement sworn under bond", body: "Your statement is now custodied and stands as TRUE for free through the 24-hour challenge window. It settles automatically unless a bonded challenge arrives.",
-        showBond: true, bond: bondFull, cancel: "Close", confirm: "View in disputes", confirmVariant: "primary",
-        onConfirm: () => { this.setState({ modal: null, swear: { stmt: "", bond: 0.039, type: "ONCHAIN_METRIC" } }); this.go("assertions"); },
-      } }); this.showToast("Sworn under bond", "shield-check", "var(--pine-500)"); },
+      submitSwear: () => this.submitSwear(),
 
       // read_truth
       rtQuery: S.rtQuery,
       setRtQuery: (e) => this.setState({ rtQuery: e.target.value }),
-      runRt: () => this.setState((s) => ({ rtActive: s.rtQuery })),
+      runRt: () => this.runRt(),
       rt,
-      rtExamples: [
-        { id: "0x9d7e…7b31", onClick: () => this.setState({ rtQuery: "0x9d7e…7b31", rtActive: "0x9d7e…7b31" }) },
-        { id: "0x2f10…be44", onClick: () => this.setState({ rtQuery: "0x2f10…be44", rtActive: "0x2f10…be44" }) },
-        { id: "0xc4d9…1a07", onClick: () => this.setState({ rtQuery: "0xc4d9…1a07", rtActive: "0xc4d9…1a07" }) },
-      ],
+      rtExamples: settledRecs.slice(0, 3).map((r) => ({ id: this.short(r.id), onClick: () => { this.setState({ rtQuery: r.id }); this.runRt(r.id); } })),
 
-      // activity / validators / wallet / dev / docs / settings
-      activity, validators, wallet, apiRows, docSections, notifRows,
-      claimBond: () => this.showToast("claim_bond() · 0.078000 GEN withdrawn", "coins", "var(--pine-500)"),
-      copyContract: () => this.showToast("Contract address copied", "copy", "var(--slate-500)"),
-      dangerDemo: () => this.setState({ modal: {
-        width: "460px", icon: "alert-triangle", iconBg: "var(--brick-50)", iconColor: "var(--brick-600)", iconBorder: "var(--brick-100)",
-        title: "Withdraw validator stake?", body: "This removes you from the consensus set at the next epoch boundary. Any open disputes you are party to must settle first. This cannot be undone within the epoch.",
-        showBond: false, cancel: "Keep staked", confirm: "Withdraw stake", confirmVariant: "danger",
-        onConfirm: () => { this.setState({ modal: null }); this.showToast("Stake withdrawal scheduled for next epoch", "alert-triangle", "var(--brick-500)"); },
-      } }),
+      // activity (your journal + recent settlements) / validators / wallet / dev / docs / settings
+      activity: yourActivity.concat(activity),
+      hasSessionVotes: (S.sessionVotes || []).length > 0,
+      noSessionVotes: (S.sessionVotes || []).length === 0,
+      sessionVotes: S.sessionVotes || [],
+      validators, wallet, apiRows, docSections, notifRows,
+      connectWallet: () => this.connectWallet(),
+      walletBtnLabel: S.account ? this.short(S.account) : "Connect wallet",
+      claimBond: () => { const c = (wallet.bonds || []).find((b) => b.claimable); c ? c.claim() : this.showToast("No claimable bonds", "info", "var(--slate-500)"); },
+      copyContract: () => { try { navigator.clipboard.writeText(this.C.getConfig().contractAddress); } catch (e) {} this.showToast("Contract address copied", "copy", "var(--slate-500)"); },
+      dangerDemo: () => this.showToast("Stake management is handled by the ops harness, not the console.", "info", "var(--slate-500)"),
 
       // modal / toast
       modal: S.modal,

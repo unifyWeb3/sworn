@@ -60,7 +60,11 @@ frontend/
   sworn-client.js         THE integration surface: reads/writes/polling/errors
   sworn-config.js         GENERATED — contract address + endpoints
   smoke_read.mjs          CI smoke: live read-only round-trip (node >= 18)
-  package.json            {"type":"module"} so Node can run the smoke
+  smoke_syntax.mjs        offline: compiles the DCLogic script (catches JS errors)
+  smoke_render.mjs        CI smoke: runs renderVals() for every route on empty +
+                          live state with a stubbed DCLogic base (catches binding
+                          bugs headlessly — it already caught a missing state field)
+  package.json            {"type":"module"} so Node can run the smokes
   _ds/                    design system (tokens + component bundle)
   assets/                 sworn-mark PNGs (bone mark used as stand-in for the
                           ink variant — replace assets/sworn-mark-ink.png when
@@ -73,8 +77,30 @@ frontend/
 cd frontend && python3 -m http.server 8090
 # open http://localhost:8090/SWORN%20Landing.dc.html
 # console directly: http://localhost:8090/SWORN%20Console.dc.html
-node smoke_read.mjs   # read-path CI smoke against the live contract
+node smoke_syntax.mjs   # offline: DCLogic script compiles
+node smoke_render.mjs   # live: every route's bindings run clean on empty + live state
+node smoke_read.mjs     # live: read-path round-trip against the deployed contract
 ```
+
+## What's wired (Phases 1–5)
+
+The console's `DCLogic` component was converted from a hardcoded `DATA()` mock to
+live hydration through `sworn-client.js`:
+
+- **Reads** (`hydrate`, `refreshDetail`, `runRt`, `refreshBalance`): `params`,
+  `list_assertions` + batched `get_assertion`, `dispute_summary`, `read_truth`,
+  `eth_getBalance`. Per-route polling (lists 20s, detail 5s until settled, wallet
+  30s), paused when the tab is hidden; detail polling stops once the assertion is
+  `RESOLVED_*`.
+- **Writes** (`submitSwear`, `doChallenge`, `doResolve`, `doFinalize`, `claimBond`)
+  through the injected wallet, each followed by verify-by-read; `resolve` warms the
+  proxy first and streams consensus phase names; `claim` shows relayer-delivery copy.
+- **Honest scope**: dashboard finalization/agreement stats are labeled doc-sourced;
+  the validators page shows the static consensus-set facts plus votes only for
+  resolves initiated in the current session (no fabricated global feed); activity is
+  the local tx journal + recent on-chain settlements; the read_truth "consumer
+  effect" panel is labeled an example. Wallet figures are computed from live records
+  for the connected address; claim records an intent, GEN arrives via the relayer.
 
 ## Known constraints carried into Phases 1–5
 
