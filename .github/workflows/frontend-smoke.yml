@@ -1,0 +1,56 @@
+name: frontend-smoke
+
+# Phase 7 CI gate for the SWORN console integration. Two tiers:
+#  - offline (hard gate): the DCLogic script must compile, and the committed
+#    frontend/sworn-config.js address must match deploy/sworn.deployment.json.
+#  - live (non-blocking): read-only round-trips against the deployed contract.
+#    Kept continue-on-error so Bradbury-testnet flakiness doesn't red-X every
+#    push, while the live smoke still runs and is visible in the check output.
+
+on:
+  push:
+    paths:
+      - "frontend/**"
+      - "deploy/sworn.deployment.json"
+      - ".github/workflows/frontend-smoke.yml"
+  pull_request:
+    paths:
+      - "frontend/**"
+      - "deploy/sworn.deployment.json"
+
+jobs:
+  offline:
+    name: offline gates (syntax + config consistency)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: config address matches pinned deployment
+        run: |
+          # anchor on the field name — the deployment file's `tx` hash also starts 0x…
+          cfg=$(grep -i 'contractAddress' frontend/sworn-config.js | grep -oiE '0x[0-9a-f]{40}' | head -1)
+          dep=$(grep -i '"address"' deploy/sworn.deployment.json | grep -oiE '0x[0-9a-f]{40}' | head -1)
+          echo "config address:  $cfg"
+          echo "deploy address:   $dep"
+          if [ "$cfg" != "$dep" ]; then
+            echo "::error::frontend/sworn-config.js is stale — run scripts/gen_frontend_config.py after redeploy"
+            exit 1
+          fi
+      - name: DCLogic script compiles
+        run: node frontend/smoke_syntax.mjs
+
+  live:
+    name: live read smoke (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: read-path round-trip against the deployed contract
+        run: node frontend/smoke_read.mjs
+      - name: every route's bindings run clean on live state
+        run: node frontend/smoke_render.mjs

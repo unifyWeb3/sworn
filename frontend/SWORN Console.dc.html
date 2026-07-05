@@ -78,7 +78,10 @@
         <span style="position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:9px;background:var(--clay-500)"></span>
       </button>
       <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="primary" on-click="{{ openSwear }}" hint-size="150px,34px">Swear statement</x-import>
-      <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ TRUE }}" hash="{{ account }}" size="sm" hint-size="30px,30px"></x-import>
+      <button onClick="{{ connectWallet }}" title="Connect / switch wallet" style="display:flex;align-items:center;gap:8px;height:34px;padding:0 12px 0 5px;border:1px solid var(--border-default);border-radius:999px;background:var(--surface-card);cursor:pointer" style-hover="background:var(--surface-hover)">
+        <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ connected }}" hash="{{ acctHash }}" size="sm" hint-size="26px,26px"></x-import>
+        <span style="font-family:var(--font-mono);font-size:12px;color:var(--text-secondary);white-space:nowrap">{{ acctChipLabel }}</span>
+      </button>
     </div>
   </header>
 
@@ -98,11 +101,11 @@
           </sc-for>
         </div>
       </sc-for>
-      <div style="margin-top:auto;padding:12px 10px;border-top:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px">
-        <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ TRUE }}" hash="{{ account }}" size="sm" hint-size="28px,28px"></x-import>
+      <div onClick="{{ connectWallet }}" style="margin-top:auto;padding:12px 10px;border-top:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;cursor:pointer" style-hover="background:var(--surface-hover)">
+        <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ connected }}" hash="{{ acctHash }}" size="sm" hint-size="28px,28px"></x-import>
         <div style="min-width:0">
-          <div style="font-size:13px;font-weight:500;color:var(--text-primary)">Validator</div>
-          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis">{{ account }}</div>
+          <div style="font-size:13px;font-weight:500;color:var(--text-primary)">{{ acctName }}</div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis">{{ acctShort }}</div>
         </div>
       </div>
     </aside>
@@ -333,8 +336,8 @@
             </div>
             <div style="display:flex;flex-direction:column;gap:16px">
               <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)">Preview</div>
-              <x-import component-from-global-scope="SGen_a65e11.AssertionCard" id="0x—new—" label="pending" statement="{{ swear.previewStmt }}" bond="{{ swear.bondFull }}" window="24h window" asserter="{{ account }}" hint-size="100%,150px"></x-import>
-              <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ swear.bondFull }}" at-risk="{{ nZero }}" protocol-fee="0.000003" hint-size="100%,150px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.AssertionCard" id="0x—new—" label="pending" statement="{{ swear.previewStmt }}" bond="{{ swear.bondFull }}" window="challenge window" asserter="{{ swear.asserter }}" hint-size="100%,150px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ swear.bondFull }}" at-risk="{{ nZero }}" protocol-fee="{{ swear.previewFee }}" hint-size="100%,150px"></x-import>
             </div>
           </div>
         </div>
@@ -565,10 +568,13 @@ sworn.<span style="color:var(--clay-300)">resolve</span>(assertion_id)  <span st
           </div>
           <div style="display:flex;flex-direction:column;gap:18px">
             <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
-              <h2 style="font-size:16px;font-weight:600;margin:0 0 16px;color:var(--text-primary)">Identity</h2>
-              <x-import component-from-global-scope="SGen_a65e11.Input" label="Validator address" mono="{{ TRUE }}" value="{{ account }}" readonly="{{ TRUE }}" hint-size="100%,70px"></x-import>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px">
+                <h2 style="font-size:16px;font-weight:600;margin:0;color:var(--text-primary)">Identity</h2>
+                <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="secondary" on-click="{{ connectWallet }}" hint-size="150px,32px">{{ walletBtnLabel }}</x-import>
+              </div>
+              <x-import component-from-global-scope="SGen_a65e11.Input" label="Connected address" mono="{{ TRUE }}" value="{{ account }}" placeholder="not connected — click connect above" readonly="{{ TRUE }}" hint-size="100%,70px"></x-import>
               <div style="height:14px"></div>
-              <x-import component-from-global-scope="SGen_a65e11.Input" label="Display name" value="Validator" hint-size="100%,70px"></x-import>
+              <x-import component-from-global-scope="SGen_a65e11.Input" label="Display name (local only)" value="{{ displayName }}" on-change="{{ setDisplayName }}" hint="Stored in your browser, keyed to this address. Never written on-chain." placeholder="e.g. my-validator" hint-size="100%,70px"></x-import>
             </div>
             <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
               <h2 style="font-size:16px;font-weight:600;margin:0 0 6px;color:var(--text-primary)">Network</h2>
@@ -646,6 +652,7 @@ class Component extends DCLogic {
     rtQuery: "",
     rtActive: "",
     account: null,            // connected wallet address (null until connect)
+    displayName: "",          // client-local, per-address label (localStorage only)
     notif: { challenges: true, settlements: true, digest: false }, // client-local prefs
     // ---- live server state (hydrated from the chain) ----
     params: null,             // params() view
@@ -669,8 +676,32 @@ class Component extends DCLogic {
     this._vis = () => { if (document.hidden) this.stopAllPolling(); else this.startRoutePolling(this.state.route); };
     document.addEventListener("visibilitychange", this._vis);
     this.hydrate();
+    this.silentReconnect();
     this.startRoutePolling(this.state.route);
     this.icons();
+  }
+  // Reconnect without a prompt if this wallet already authorized us (eth_accounts
+  // never pops the wallet UI). Keeps the chip "connected" across reloads.
+  async silentReconnect() {
+    try {
+      const eth = window.ethereum;
+      if (!eth) return;
+      const accts = await eth.request({ method: "eth_accounts" });
+      if (accts && accts.length) this.adoptAccount(accts[0]);
+    } catch (e) {}
+  }
+  adoptAccount(addr) {
+    let name = "";
+    try { name = localStorage.getItem("sworn_name_" + addr.toLowerCase()) || ""; } catch (e) {}
+    this.setState({ account: addr, displayName: name });
+    this.refreshBalance();
+  }
+  setDisplayName(e) {
+    const name = (e && e.target ? e.target.value : e) || "";
+    this.setState({ displayName: name });
+    if (this.state.account) {
+      try { localStorage.setItem("sworn_name_" + this.state.account.toLowerCase(), name); } catch (er) {}
+    }
   }
   componentWillUnmount() {
     this.stopAllPolling();
@@ -777,10 +808,9 @@ class Component extends DCLogic {
     if (!this.C) return;
     try {
       const addr = await this.C.ensureWallet();
-      this.setState({ account: addr });
+      this.adoptAccount(addr);
       try { localStorage.setItem("sworn_addr_hint", addr); } catch (e) {}
       this.showToast("Wallet connected · " + this.short(addr), "wallet", "var(--pine-500)");
-      this.refreshBalance();
     } catch (e) {
       this.showToast(this.C.mapError(e && e.message), "alert-triangle", "var(--brick-500)");
     }
@@ -1186,8 +1216,17 @@ class Component extends DCLogic {
     const bondFull = S.swear.bond.toFixed(6);
 
     const minBondGen = S.params ? Number(this.C.fmtGen(S.params.min_bond)) : 0.01;
+    const connected = !!S.account;
     return {
-      account: S.account || "Not connected — connect a wallet to write",
+      account: S.account || "",                         // full address for the Settings identity field
+      connected,
+      acctHash: S.account || "",
+      acctShort: connected ? this.short(S.account) : "",
+      acctName: S.displayName || (connected ? "Wallet" : "Not connected"),
+      acctChipLabel: connected ? (S.displayName ? S.displayName + " · " + this.short(S.account) : this.short(S.account)) : "Connect wallet",
+      displayName: S.displayName,
+      connectWallet: () => this.connectWallet(),
+      setDisplayName: (e) => this.setDisplayName(e),
       TRUE: true, FALSE: false,
       nMaxLen: 600, nTwo: 2, nZero: 0,
       sliderMin: Math.max(0.01, minBondGen), sliderMax: 0.5, sliderStep: 0.001,
@@ -1260,6 +1299,8 @@ class Component extends DCLogic {
         spec: S.swear.spec, specError: S.swear.specError || "", source: S.swear.source || "",
         bondLabel: S.swear.bond.toFixed(3), bondFull: S.swear.bond.toFixed(6),
         previewStmt: S.swear.stmt || "Your statement will appear here.",
+        asserter: connected ? this.short(S.account) : "you (connect wallet)",
+        previewFee: (S.swear.bond * ((S.params ? Number(S.params.challenge_fee_bps) : 500) / 10000)).toFixed(6),
         disabled: !S.swear.stmt.trim() || (S.swear.type === "ONCHAIN_METRIC" && !S.swear.spec.trim()),
       },
       setStmt: (e) => this.setState((s) => ({ swear: Object.assign({}, s.swear, { stmt: e.target.value }) })),
@@ -1287,8 +1328,7 @@ class Component extends DCLogic {
       noSessionVotes: (S.sessionVotes || []).length === 0,
       sessionVotes: S.sessionVotes || [],
       validators, wallet, apiRows, docSections, notifRows,
-      connectWallet: () => this.connectWallet(),
-      walletBtnLabel: S.account ? this.short(S.account) : "Connect wallet",
+      walletBtnLabel: connected ? (S.displayName || this.short(S.account)) : "Connect wallet",
       claimBond: () => { const c = (wallet.bonds || []).find((b) => b.claimable); c ? c.claim() : this.showToast("No claimable bonds", "info", "var(--slate-500)"); },
       copyContract: () => { try { navigator.clipboard.writeText(this.C.getConfig().contractAddress); } catch (e) {} this.showToast("Contract address copied", "copy", "var(--slate-500)"); },
       dangerDemo: () => this.showToast("Stake management is handled by the ops harness, not the console.", "info", "var(--slate-500)"),
