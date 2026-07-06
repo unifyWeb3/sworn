@@ -73,9 +73,9 @@
         <span style="font-size:13px">Search assertion, address…</span>
         <span style="margin-left:auto;font-family:var(--font-mono);font-size:11px;color:var(--text-faint);border:1px solid var(--border-subtle);border-radius:4px;padding:1px 5px">⌘K</span>
       </div>
-      <button onClick="{{ notifyDemo }}" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);cursor:pointer;color:var(--text-secondary);position:relative" style-hover="background:var(--surface-hover)">
+      <button onClick="{{ openNotifications }}" title="{{ notifTitle }}" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);cursor:pointer;color:var(--text-secondary);position:relative" style-hover="background:var(--surface-hover)">
         <i data-lucide="bell" style="width:16px;height:16px"></i>
-        <span style="position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:9px;background:var(--clay-500)"></span>
+        <span style="position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:9px;background:{{ notifDotColor }}"></span>
       </button>
       <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="primary" on-click="{{ openSwear }}" hint-size="150px,34px">Swear statement</x-import>
       <button onClick="{{ connectWallet }}" title="Connect / switch wallet" style="display:flex;align-items:center;gap:8px;height:34px;padding:0 12px 0 5px;border:1px solid var(--border-default);border-radius:999px;background:var(--surface-card);cursor:pointer" style-hover="background:var(--surface-hover)">
@@ -210,6 +210,12 @@
                 </div>
               </sc-for>
             </div>
+            <sc-if value="{{ tabEmpty }}" hint-placeholder-val="{{ FALSE }}">
+              <div style="padding:32px;border:1px dashed var(--border-default);border-radius:14px;background:var(--surface-card);text-align:center">
+                <p style="font-size:14px;color:var(--text-secondary);margin:0 0 4px">{{ tabEmptyMsg }}</p>
+                <p style="font-size:13px;color:var(--text-muted);margin:0">{{ tabEmptyHint }}</p>
+              </div>
+            </sc-if>
           </sc-if>
           <!-- loading state -->
           <sc-if value="{{ showLoading }}" hint-placeholder-val="{{ FALSE }}">
@@ -665,6 +671,7 @@ class Component extends DCLogic {
     resolveProgress: null,    // {phase, elapsed} while a resolve runs
     sessionVotes: [],         // [{id, votes:[{id,vote,weight}]}] for session-initiated resolves
     txlog: [],                // local journal of this session's writes
+    notifications: [],        // client-side: your assertions that got challenged
   };
 
   // -------------------------------------------------------------- lifecycle
@@ -738,10 +745,29 @@ class Component extends DCLogic {
       const ids = await this.C.listAssertions("");
       const records = ids.length ? await this.C.getAssertionsBatch(ids) : [];
       records.sort((a, b) => Number(b.created_ts) - Number(a.created_ts));
+      this.detectChallenges(this.state.records, records);
       this.setState({ params, records, listState: records.length ? "data" : "empty" });
     } catch (e) {
       console.error("hydrate failed", e);
       this.setState({ listState: "error" });
+    }
+  }
+  // Client-side notification: one of MY assertions transitioned PENDING -> CHALLENGED
+  // since the last poll. No push/backend — only fires while the tab is open.
+  detectChallenges(prev, next) {
+    const me = this.state.account ? this.state.account.toLowerCase() : null;
+    if (!me || !prev || !prev.length) return;
+    const was = {}; for (const r of prev) was[r.id] = r.status;
+    const fresh = [];
+    for (const r of next) {
+      if (r.asserter.toLowerCase() !== me) continue;
+      if (was[r.id] === "PENDING" && r.status === "CHALLENGED") {
+        fresh.push({ id: r.id, statement: r.statement, ts: Math.floor(Date.now() / 1000) });
+      }
+    }
+    if (fresh.length) {
+      this.setState((s) => ({ notifications: [...fresh, ...(s.notifications || [])].slice(0, 20) }));
+      this.showToast(fresh.length + " of your assertion(s) challenged", "gavel", "var(--ochre-500)");
     }
   }
   async refreshDetail(id) {
@@ -787,9 +813,20 @@ class Component extends DCLogic {
     this.startRoutePolling(route);
     if (route === "wallet") { this.refreshBalance(); this.hydrate(); }
   }
-  showToast(msg, icon, color) {
+  showToast(msg, icon, color, sticky) {
     this.setState({ toast: { msg, icon: icon || "check", color: color || "var(--pine-500)" } });
-    clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 3200);
+    clearTimeout(this._t);
+    if (!sticky) this._t = setTimeout(() => this.setState({ toast: null }), 3200);
+  }
+  // A persistent status toast for long in-flight writes (resolve can take minutes).
+  showPending(msg, icon) { this.showToast(msg, icon || "loader", "var(--slate-500)", true); }
+  openNotifications() {
+    const n = this.state.notifications || [];
+    if (!n.length) { this.showToast("No new notifications", "bell", "var(--slate-500)"); return; }
+    const latest = n[0];
+    this.setState({ notifications: [] });
+    this.showToast(n.length + " challenged assertion(s) — opening the latest", "gavel", "var(--ochre-500)");
+    this.openAssertion(latest.id);
   }
   openAssertion(id) {
     this.setState({ route: "detail", detailId: id, detailRec: null, detailSummary: null, detailTruth: null });
@@ -841,10 +878,11 @@ class Component extends DCLogic {
       sources = [S.source];
     }
     const bondWei = BigInt(Math.round(S.bond * 1e6)) * (10n ** 12n);
-    this.showToast("Submitting swear…", "loader", "var(--slate-500)");
+    this.showPending("Confirm in your wallet…");
     try {
       const hash = await this.C.swear({ statement: stmt, kind: S.type, sources, specJson, bondWei });
       this.journal({ method: "swear", hash });
+      this.showPending("Swear submitted · awaiting consensus…", "loader");
       const res = await this.pollWrite(hash);
       if (!res.ok) { this.showToast("Swear failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
       await this.hydrate(); // verify-by-read: the new id must now appear
@@ -873,10 +911,11 @@ class Component extends DCLogic {
     } });
   }
   async doChallenge(id, bondWei) {
-    this.showToast("Submitting challenge…", "loader", "var(--slate-500)");
+    this.showPending("Confirm challenge in your wallet…");
     try {
       const hash = await this.C.challenge({ id, bondWei });
       this.journal({ method: "challenge", hash, assertionId: id });
+      this.showPending("Challenge submitted · awaiting consensus…", "loader");
       const res = await this.pollWrite(hash);
       if (!res.ok) { this.showToast("Challenge failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
       await this.refreshDetail(id);
@@ -886,10 +925,11 @@ class Component extends DCLogic {
 
   async doFinalize(id) {
     if (!this.requireWallet()) return;
-    this.showToast("Finalizing…", "loader", "var(--slate-500)");
+    this.showPending("Confirm finalize in your wallet…");
     try {
       const hash = await this.C.finalizeUnchallenged(id);
       this.journal({ method: "finalize", hash, assertionId: id });
+      this.showPending("Finalize submitted · awaiting confirmation…", "loader");
       const res = await this.pollWrite(hash);
       if (!res.ok) { this.showToast("Finalize failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
       await this.refreshDetail(id);
@@ -899,13 +939,18 @@ class Component extends DCLogic {
 
   async doResolve(id) {
     if (!this.requireWallet()) return;
+    this.showPending("Warming evidence proxy…");
     await this.C.warmProxy();
+    this.showPending("Confirm resolve in your wallet…");
     this.setState({ resolveProgress: { phase: "Submitting", elapsed: 0 } });
     try {
       const hash = await this.C.resolve(id);
       this.journal({ method: "resolve", hash, assertionId: id });
       const res = await this.pollWrite(hash, {
-        onPhase: (status, code, elapsed) => this.setState({ resolveProgress: { phase: status || "…", elapsed } }),
+        onPhase: (status, code, elapsed) => {
+          this.setState({ resolveProgress: { phase: status || "…", elapsed } });
+          this.showPending("Consensus · " + (status || "…") + " · " + elapsed + "s", "loader");
+        },
       });
       this.setState({ resolveProgress: null });
       await this.captureVotes(id, hash);
@@ -939,10 +984,11 @@ class Component extends DCLogic {
 
   async claimBond(id) {
     if (!this.requireWallet()) return;
-    this.showToast("Recording claim…", "loader", "var(--slate-500)");
+    this.showPending("Confirm claim in your wallet…");
     try {
       const hash = await this.C.claimBond(id);
       this.journal({ method: "claim", hash, assertionId: id });
+      this.showPending("Claim submitted · awaiting confirmation…", "loader");
       const res = await this.pollWrite(hash);
       if (!res.ok) { this.showToast("Claim failed: " + res.status, "alert-triangle", "var(--brick-500)"); return; }
       await this.hydrate();
@@ -1236,7 +1282,9 @@ class Component extends DCLogic {
       goAssertions: () => this.go("assertions"),
       goReadTruth: () => this.go("readtruth"),
       openSwear: () => this.go("swear"),
-      notifyDemo: () => this.showToast(openCount + " open dispute(s) on-chain", "bell", "var(--clay-500)"),
+      openNotifications: () => this.openNotifications(),
+      notifDotColor: (S.notifications && S.notifications.length) ? "var(--clay-500)" : "transparent",
+      notifTitle: (S.notifications && S.notifications.length) ? (S.notifications.length + " challenged assertion(s)") : "No new notifications",
 
       isDashboard: route === "dashboard",
       isAssertions: route === "assertions",
@@ -1277,6 +1325,9 @@ class Component extends DCLogic {
         { value: "all", label: "All" },
       ],
       stateChips: [],
+      tabEmpty: S.listState === "data" && filteredAssertions.length === 0,
+      tabEmptyMsg: S.tab === "open" ? "No open disputes right now." : S.tab === "settled" ? "Nothing settled yet." : "No assertions yet.",
+      tabEmptyHint: S.tab === "open" ? (settledRecs.length ? "There are settled assertions — switch to the Settled tab." : "Swear a statement to post the first one under bond.") : "Swear a statement to get started.",
       showData: S.listState === "data",
       showLoading: S.listState === "loading",
       showEmpty: S.listState === "empty",

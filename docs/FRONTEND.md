@@ -33,14 +33,37 @@ the console stays a static page with `<script type="module">`.
 `allow-headers: Content-Type`. Browser reads work from any origin. Reads use
 `from: 0x000…000` — no wallet needed (the trustless-reads story).
 
-## Write transport: injected EIP-1193 wallet / MetaMask (DECIDED, spike pending user)
+## Write transport: injected EIP-1193 wallet / MetaMask (DECIDED, verified live)
 
-Per the spec's stated preference (least new surface), writes go through
-`window.ethereum`: `ensureWallet()` requests accounts and adds/switches to
-Bradbury as a custom chain (id 4221 / `0x107d`, RPC above, GEN 18 dp), then
-`eth_sendTransaction` with the same `RLP([calldata, 0x00])` payload in `data`
-and the bond in `value`. Privy was considered and rejected for now: extra
-dependency + app id for no additional capability at this stage.
+Writes go through `window.ethereum`: `ensureWallet()` requests accounts and
+adds/switches to Bradbury as a custom chain (id 4221 / `0x107d`, RPC above,
+GEN 18 dp). Privy was considered and rejected: extra dependency + app id for
+no additional capability at this stage.
+
+**Critical correction (a GenLayer write does NOT go to the IC directly).**
+The first cut sent `eth_sendTransaction` straight to the SWORN address with the
+RLP calldata in `data`. That is wrong and silently no-ops at the GenVM layer —
+MetaMask reports an EVM tx, but no assertion is ever created (the symptom: swears
+"land" in the wallet yet never appear in `list_assertions`). Mirroring
+`genlayer_py.write_contract`, a write must be **wrapped in the consensus
+contract's `addTransaction` and sent there**:
+
+1. inner GenVM calldata = the calldata codec of `{method, args}`;
+2. `RLP([calldata, leaderOnly])` where `leaderOnly = false` RLP-encodes to the
+   **empty byte string `0x80`** (not `0x00` — this was a second, latent bug);
+3. ABI-encode `addTransaction(address sender, address recipient, uint256
+   numValidators, uint256 maxRotations, bytes calldata, uint256 validUntil)`
+   (selector `0xe71d5196`), recipient = the SWORN address, numValidators = 5,
+   maxRotations = 3, validUntil = 0;
+4. `eth_sendTransaction` to the **consensus main contract**
+   `0x0112Bf6e83497965A5fdD6Dad1E447a6E004271D`, with the bond as tx `value`.
+
+The pollable GenLayer tx id is **not** the L1 hash — it is emitted as
+`NewTransaction`/`CreatedTransaction` (topic0 `0xdab9…d5a5` / `0x8620…3f9b`) in
+the L1 receipt's logs; `walletWrite` reads it back from the receipt before
+returning so `gen_getTransactionStatus` polling works. `frontend/smoke_encode.mjs`
+asserts the JS `addTransaction` bytes match `genlayer_py`'s output **byte-for-byte**
+for a sample swear (offline CI gate), so this can't silently regress.
 
 ## Runtime config: generated, never hardcoded
 
@@ -60,6 +83,7 @@ frontend/
   sworn-client.js         THE integration surface: reads/writes/polling/errors
   sworn-config.js         GENERATED — contract address + endpoints
   smoke_read.mjs          CI smoke: live read-only round-trip (node >= 18)
+  smoke_encode.mjs        offline: write encoding == genlayer_py byte-for-byte
   smoke_syntax.mjs        offline: compiles the DCLogic script (catches JS errors)
   smoke_render.mjs        CI smoke: runs renderVals() for every route on empty +
                           live state with a stubbed DCLogic base (catches binding

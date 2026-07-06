@@ -23,6 +23,13 @@ export const DEFAULT_CONFIG = {
   chainIdHex: "0x107d",
   explorerBase: "https://explorer-bradbury.genlayer.com",
   proxyHealthUrl: "https://sworn.onrender.com/health",
+  // GenLayer consensus-layer constants (chain-fixed, not deploy-specific).
+  // A write is NOT sent to the IC directly — it is wrapped in the consensus
+  // contract's addTransaction(sender, recipient, numValidators, maxRotations,
+  // calldata, validUntil) and sent HERE (mirrors genlayer_py write_contract).
+  consensusMainContract: "0x0112Bf6e83497965A5fdD6Dad1E447a6E004271D",
+  numValidators: 5,
+  maxRotations: 3,
 };
 
 let CONFIG = { ...DEFAULT_CONFIG };
@@ -324,17 +331,71 @@ export async function ensureWallet() {
   return accounts[0];
 }
 
+// --- minimal ABI encoding for the one call we make: addTransaction(...) ------
+const word = (hexOrBig) => {
+  if (typeof hexOrBig === "string") {               // address
+    const h = hexOrBig.replace(/^0x/, "").toLowerCase();
+    return h.slice(-40).padStart(64, "0");
+  }
+  return BigInt(hexOrBig).toString(16).padStart(64, "0"); // uint256
+};
+function encodeAddTransaction(sender, recipient, numV, maxRot, calldataBytes, validUntil) {
+  // signature: addTransaction(address,address,uint256,uint256,bytes,uint256)
+  const selector = "e71d5196";
+  const HEAD_WORDS = 6;
+  const offset = HEAD_WORDS * 32; // dynamic `bytes` starts right after the head
+  const head =
+    word(sender) + word(recipient) + word(numV) + word(maxRot) + word(offset) + word(validUntil);
+  // tail: 32-byte length, then the bytes right-padded to a 32-byte boundary
+  const len = calldataBytes.length;
+  const padded = Math.ceil(len / 32) * 32;
+  const body = new Uint8Array(padded);
+  body.set(calldataBytes);
+  const tail = word(len) + Array.from(body, (b) => b.toString(16).padStart(2, "0")).join("");
+  return "0x" + selector + head + tail;
+}
+
 async function walletWrite(fn, args, { valueWei = 0n } = {}) {
   const from = await ensureWallet();
+  // inner GenVM calldata, RLP([calldata, leaderOnly=False]); False -> empty bytes (0x80)
   const calldata = calldataEncode(args && args.length ? { method: fn, args } : { method: fn });
-  const data = toHex(rlpEncode([calldata, new Uint8Array([0])]));
+  const innerRlp = rlpEncode([calldata, new Uint8Array([])]);
+  // wrap in the consensus contract's addTransaction; the bond rides as tx value
+  const data = encodeAddTransaction(
+    from, CONFIG.contractAddress, CONFIG.numValidators, CONFIG.maxRotations, innerRlp, 0);
   const tx = {
     from,
-    to: CONFIG.contractAddress,
+    to: CONFIG.consensusMainContract,
     data,
     value: valueWei ? "0x" + BigInt(valueWei).toString(16) : "0x0",
   };
-  return window.ethereum.request({ method: "eth_sendTransaction", params: [tx] });
+  const l1Hash = await window.ethereum.request({ method: "eth_sendTransaction", params: [tx] });
+  // The pollable GenLayer tx id is emitted (NewTransaction/CreatedTransaction) in
+  // the receipt, not the L1 hash. Resolve it before returning so callers can poll.
+  return (await genTxIdFromReceipt(l1Hash)) || l1Hash;
+}
+
+// NewTransaction(bytes32 txId, address, address) / CreatedTransaction(bytes32 txId, uint256)
+const TOPIC_NEW = "0xdab9102861c7483a187584d6371d88316f005af507982ccf95c110879f3ed5a5";
+const TOPIC_CREATED = "0x8620e7f03a280a3d2aa84bd41ba19524c2d7f1dbfa9d79cb81877b0f8c963f9b";
+async function genTxIdFromReceipt(l1Hash, { tries = 20, intervalMs = 1500 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    let receipt = null;
+    try { receipt = await rpc("eth_getTransactionReceipt", [l1Hash]); } catch (e) {}
+    if (receipt && receipt.logs) {
+      const cm = CONFIG.consensusMainContract.toLowerCase();
+      for (const log of receipt.logs) {
+        if ((log.address || "").toLowerCase() !== cm) continue;
+        const t0 = (log.topics && log.topics[0] || "").toLowerCase();
+        if ((t0 === TOPIC_NEW || t0 === TOPIC_CREATED) && log.topics[1]) return log.topics[1];
+      }
+      if (receipt.status && parseInt(receipt.status, 16) === 0)
+        throw new Error("Transaction reverted at the consensus contract.");
+      return null; // mined but no GenLayer tx event — surface the L1 hash
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return null;
 }
 
 export const swear = ({ statement, kind, sources = [], specJson = "", refHash = "", bondWei }) =>

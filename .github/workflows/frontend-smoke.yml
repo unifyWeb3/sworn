@@ -40,6 +40,8 @@ jobs:
           fi
       - name: DCLogic script compiles
         run: node frontend/smoke_syntax.mjs
+      - name: write encoding matches genlayer_py (addTransaction wrap)
+        run: node frontend/smoke_encode.mjs
 
   live:
     name: live read smoke (non-blocking)
