@@ -217,8 +217,27 @@ const fromHex = (hex) => {
 };
 
 // ---------------------------------------------------------- JSON-RPC core ----
+// Retries transient transport failures (network drop, 429, 5xx, Cloudflare
+// hiccups) with backoff — hydrate fires 1+1+N reads and a single flaky request
+// used to abort the whole page. JSON-RPC application errors (obj.error) are
+// deterministic and are NOT retried. Same URL + payload as scripts/_gl.py.
 let rpcId = 1;
+const RPC_RETRIES = 3;
+const RPC_BACKOFF_MS = [200, 600, 1400];
 async function rpc(method, params) {
+  let lastErr;
+  for (let attempt = 0; attempt <= RPC_RETRIES; attempt++) {
+    try {
+      return await rpcOnce(method, params);
+    } catch (e) {
+      lastErr = e;
+      if (e && e.__rpcApplicationError) throw e;   // deterministic — don't retry
+      if (attempt < RPC_RETRIES) await new Promise((r) => setTimeout(r, RPC_BACKOFF_MS[attempt] || 1400));
+    }
+  }
+  throw lastErr;
+}
+async function rpcOnce(method, params) {
   const res = await fetch(CONFIG.rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -226,7 +245,7 @@ async function rpc(method, params) {
   });
   if (!res.ok) throw new Error("rpc http " + res.status);
   const obj = await res.json();
-  if (obj.error) throw new Error("rpc error: " + (obj.error.message || JSON.stringify(obj.error)));
+  if (obj.error) { const err = new Error("rpc error: " + (obj.error.message || JSON.stringify(obj.error))); err.__rpcApplicationError = true; throw err; }
   return obj.result;
 }
 
@@ -255,7 +274,7 @@ export const getDisputeSummary = (id, opts) => genCallRead("dispute_summary", [i
 export const readTruth = (id, opts) => genCallRead("read_truth", [id], opts);
 export const readTruthByRef = (ref, opts) => genCallRead("read_truth_by_ref", [ref], opts);
 
-export async function getAssertionsBatch(ids, { concurrency = 5, ...opts } = {}) {
+export async function getAssertionsBatch(ids, { concurrency = 3, ...opts } = {}) {
   const out = [];
   for (let i = 0; i < ids.length; i += concurrency) {
     const chunk = ids.slice(i, i + concurrency);

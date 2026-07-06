@@ -202,6 +202,12 @@
           </div>
 
           <!-- data state -->
+          <sc-if value="{{ isStale }}" hint-placeholder-val="{{ FALSE }}">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding:8px 12px;border:1px solid var(--ochre-100);border-radius:8px;background:var(--ochre-50);font-size:12.5px;color:var(--ochre-600)">
+              <i data-lucide="wifi-off" style="width:14px;height:14px"></i>
+              <span>Showing the last successful read — a refresh didn't reach the RPC. Retrying automatically.</span>
+            </div>
+          </sc-if>
           <sc-if value="{{ showData }}" hint-placeholder-val="{{ TRUE }}">
             <div style="display:flex;flex-direction:column;gap:14px">
               <sc-for list="{{ filteredAssertions }}" as="a" hint-placeholder-count="4">
@@ -672,6 +678,7 @@ class Component extends DCLogic {
     sessionVotes: [],         // [{id, votes:[{id,vote,weight}]}] for session-initiated resolves
     txlog: [],                // local journal of this session's writes
     notifications: [],        // client-side: your assertions that got challenged
+    stale: false,             // last refresh failed but we're showing cached data
   };
 
   // -------------------------------------------------------------- lifecycle
@@ -746,10 +753,13 @@ class Component extends DCLogic {
       const records = ids.length ? await this.C.getAssertionsBatch(ids) : [];
       records.sort((a, b) => Number(b.created_ts) - Number(a.created_ts));
       this.detectChallenges(this.state.records, records);
-      this.setState({ params, records, listState: records.length ? "data" : "empty" });
+      this.setState({ params, records, listState: records.length ? "data" : "empty", stale: false });
     } catch (e) {
-      console.error("hydrate failed", e);
-      this.setState({ listState: "error" });
+      console.error("hydrate failed (after retries)", e);
+      // A transient failure must not blank the page: if a prior read succeeded,
+      // keep showing it and mark it "may be stale"; only hard-error with no cache.
+      if ((this.state.records || []).length) this.setState({ stale: true });
+      else this.setState({ listState: "error" });
     }
   }
   // Client-side notification: one of MY assertions transitioned PENDING -> CHALLENGED
@@ -1328,6 +1338,7 @@ class Component extends DCLogic {
       tabEmpty: S.listState === "data" && filteredAssertions.length === 0,
       tabEmptyMsg: S.tab === "open" ? "No open disputes right now." : S.tab === "settled" ? "Nothing settled yet." : "No assertions yet.",
       tabEmptyHint: S.tab === "open" ? (settledRecs.length ? "There are settled assertions — switch to the Settled tab." : "Swear a statement to post the first one under bond.") : "Swear a statement to get started.",
+      isStale: S.stale === true,
       showData: S.listState === "data",
       showLoading: S.listState === "loading",
       showEmpty: S.listState === "empty",

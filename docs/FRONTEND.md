@@ -33,6 +33,16 @@ the console stays a static page with `<script type="module">`.
 `allow-headers: Content-Type`. Browser reads work from any origin. Reads use
 `from: 0x000…000` — no wallet needed (the trustless-reads story).
 
+**Read resilience.** `rpc()` retries transient transport failures (network drop,
+429, 5xx) 3× with backoff `[200, 600, 1400]ms`; deterministic JSON-RPC
+application errors are not retried. This matters because a full `hydrate()` fires
+`1 + 1 + N` reads (params, list, batched get_assertion) — before the retry, a
+single flaky request would blank the whole Assertions page with the "Couldn't
+reach the indexer" banner while `sworn_smoke.py list` (one request) succeeded at
+the same moment. Batch concurrency is capped at 3. On a final failure the console
+keeps the last successful list and shows a "may be stale" strip instead of
+erroring; the hard-error state only appears when there is no cached read at all.
+
 ## Write transport: injected EIP-1193 wallet / MetaMask (DECIDED, verified live)
 
 Writes go through `window.ethereum`: `ensureWallet()` requests accounts and
@@ -101,6 +111,9 @@ frontend/
 cd frontend && python3 -m http.server 8090
 # open http://localhost:8090/SWORN%20Landing.dc.html
 # console directly: http://localhost:8090/SWORN%20Console.dc.html
+# NOTE: the landing CTA links to /console — that clean path only resolves via the
+# vercel.json rewrite in production. Under a plain static server, open the console
+# by its file URL above.
 node smoke_syntax.mjs   # offline: DCLogic script compiles
 node smoke_render.mjs   # live: every route's bindings run clean on empty + live state
 node smoke_read.mjs     # live: read-path round-trip against the deployed contract
