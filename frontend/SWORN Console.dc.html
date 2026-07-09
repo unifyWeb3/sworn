@@ -245,8 +245,8 @@
           </sc-if>
           <!-- error state -->
           <sc-if value="{{ showError }}" hint-placeholder-val="{{ FALSE }}">
-            <x-import component-from-global-scope="SGen_a65e11.Alert" tone="error" title="Couldn't reach the Bradbury indexer" hint-size="100%,110px">
-              The consensus indexer returned a network error while loading assertions. This is a testnet-infra fault, not an evidence or prompt-correctness issue. <a href="#" onClick="{{ retryLoad }}" style="color:var(--clay-600);text-decoration:underline">Retry</a>.
+            <x-import component-from-global-scope="SGen_a65e11.Alert" tone="error" title="Couldn't reach the Bradbury RPC — reads are temporarily unavailable, retrying…" hint-size="100%,110px">
+              The read call to the public Bradbury RPC failed after automatic retries. This is a testnet-infra fault, not an evidence or prompt-correctness issue. <a href="#" onClick="{{ retryLoad }}" style="color:var(--clay-600);text-decoration:underline">Retry</a>.
             </x-import>
           </sc-if>
         </div>
