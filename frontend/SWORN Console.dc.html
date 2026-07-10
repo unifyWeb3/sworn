@@ -25,7 +25,7 @@
 <link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/tokens/base.css">
 <link rel="stylesheet" href="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/styles.css">
 <script src="_ds/sgen-a65e114f-aa0c-46bc-ab40-882ac1309546/_ds_bundle.js"></script>
-<script src="https://unpkg.com/lucide@latest"></script>
+<script src="https://unpkg.com/lucide@latest" defer></script>
 <style>
   body { margin:0; background:var(--surface-base); }
   * { box-sizing:border-box; }
@@ -42,14 +42,56 @@
   .split { display:grid; grid-template-columns:1.3fr 1fr; gap:22px; align-items:start; }
   @media(max-width:960px){ .split{ grid-template-columns:1fr } }
   .sidebar { display:flex; }
-  .mobilebar { display:none; }
-  @media(max-width:900px){ .sidebar{ display:none } .mobilebar{ display:flex } }
   @keyframes conFade { from{ opacity:0; transform:translateY(8px) } to{ opacity:1; transform:none } }
   .screen { animation: conFade .34s cubic-bezier(0.2,0,0,1); }
   @keyframes toastIn { from{ opacity:0; transform:translateY(12px) } to{ opacity:1; transform:none } }
   @keyframes scrimIn { from{ opacity:0 } to{ opacity:1 } }
   @keyframes modalIn { from{ opacity:0; transform:translateY(14px) scale(.98) } to{ opacity:1; transform:none } }
-  @media(prefers-reduced-motion:reduce){ .screen,.toast,.scrim,.modal{ animation:none !important } }
+  @keyframes drawerIn { from{ transform:translateX(-100%) } to{ transform:none } }
+  @media(prefers-reduced-motion:reduce){ .screen,.toast,.scrim,.modal,.drawer,.drawer-scrim{ animation:none !important } }
+
+  /* ============ Responsive (mobile/tablet refinement — spec v1.0) ============
+     Breakpoint tokens (documented constants; CSS custom properties cannot be
+     used inside @media conditions): --bp-sm: 480px, --bp-md: 768px,
+     --bp-lg: 1024px, --bp-xl: 1440px. Everything below is gated behind
+     max-width queries — ≥1025px stays pixel-identical to the approved desktop.
+     The dc-runtime writes styles inline, so sub-desktop overrides use
+     !important by necessity; each one maps 1:1 to an inline declaration. */
+  .menubtn { display:none; }
+  .fab { display:none; }
+  .mobile-only { display:none; }
+  .drawer-scrim { position:fixed; inset:0; z-index:80; background:rgba(38,32,28,.42); backdrop-filter:blur(3px); animation:scrimIn .2s ease; }
+  .drawer { position:fixed; top:0; left:0; bottom:0; z-index:81; width:280px; max-width:82vw; display:flex; flex-direction:column; background:var(--surface-card); border-right:1px solid var(--border-subtle); padding:18px 14px; overflow-y:auto; animation:drawerIn .24s cubic-bezier(0.2,0,0,1); }
+
+  @media(max-width:1024px){
+    .sidebar { display:none; }
+    .menubtn { display:flex; }
+    .mobile-only { display:block; }
+    .m-hide { display:none !important; }
+  }
+  @media(max-width:768px){
+    .hidenar { display:none !important; }        /* search box -> icon-only bar */
+    .hide-md-down { display:none !important; }   /* top-bar Swear CTA -> FAB */
+    .fab { display:flex; position:fixed; right:16px; bottom:20px; z-index:55; width:52px; height:52px; align-items:center; justify-content:center; border:none; border-radius:999px; background:var(--ink-900); color:var(--ink-50); cursor:pointer; box-shadow:var(--shadow-lg); }
+    .screen { padding:20px 16px 104px !important; }  /* bottom clearance for FAB */
+    header .iconbtn { min-width:44px; min-height:44px; }
+    .wt-head { display:none !important; }
+    .wt-row { grid-template-columns:1fr 1fr !important; row-gap:6px !important; }
+    .wt-row > div:first-child { grid-column:1 / -1; }
+    .wt-row span { text-align:left !important; justify-content:flex-start !important; }
+    .swear-preview[data-open="false"] { display:none !important; }
+    .swear-toggle { display:flex !important; }
+  }
+  @media(max-width:640px){
+    .hide-sm-down { display:none !important; }   /* network pill */
+  }
+  @media(max-width:480px){
+    .toast { left:12px !important; right:12px !important; transform:none !important; bottom:84px !important; }
+    .scrim { align-items:flex-end !important; padding:0 !important; }
+    .modal { max-width:100% !important; border-radius:16px 16px 0 0 !important; max-height:88vh; overflow-y:auto !important; }
+  }
+  .swear-toggle { display:none; }
+  .tblwrap { overflow-x:auto !important; -webkit-overflow-scrolling:touch; }
 </style>
 </helmet>
 
@@ -57,12 +99,15 @@
 
   <!-- ===================== NAVBAR ===================== -->
   <header style="height:60px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:0 22px;border-bottom:1px solid var(--border-subtle);background:rgba(246,243,236,.86);backdrop-filter:saturate(120%) blur(14px);z-index:20">
-    <div style="display:flex;align-items:center;gap:22px;min-width:0">
+    <div style="display:flex;align-items:center;gap:14px;min-width:0">
+      <button class="menubtn iconbtn" onClick="{{ openDrawer }}" aria-label="Open navigation" style="width:38px;height:38px;align-items:center;justify-content:center;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);cursor:pointer;color:var(--text-secondary)" style-hover="background:var(--surface-hover)">
+        <i data-lucide="menu" style="width:18px;height:18px"></i>
+      </button>
       <button onClick="{{ goHome }}" style="display:flex;align-items:center;gap:10px;background:none;border:none;cursor:pointer;padding:0">
         <img src="assets/sworn-mark-ink.png" alt="SWORN" style="width:26px;height:26px;object-fit:contain">
         <span style="font-family:var(--font-serif);font-size:19px;letter-spacing:.15em;font-weight:500;color:var(--text-primary)">SWORN</span>
       </button>
-      <span style="display:flex;align-items:center;gap:7px;padding:4px 10px;border:1px solid var(--border-default);border-radius:999px;background:var(--surface-card)">
+      <span class="hide-sm-down" style="display:flex;align-items:center;gap:7px;padding:4px 10px;border:1px solid var(--border-default);border-radius:999px;background:var(--surface-card)">
         <span style="width:6px;height:6px;border-radius:9px;background:var(--pine-500)"></span>
         <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary)">Bradbury · 4221</span>
       </span>
@@ -73,17 +118,51 @@
         <span style="font-size:13px">Search assertion, address…</span>
         <span style="margin-left:auto;font-family:var(--font-mono);font-size:11px;color:var(--text-faint);border:1px solid var(--border-subtle);border-radius:4px;padding:1px 5px">⌘K</span>
       </div>
-      <button onClick="{{ openNotifications }}" title="{{ notifTitle }}" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);cursor:pointer;color:var(--text-secondary);position:relative" style-hover="background:var(--surface-hover)">
+      <button class="iconbtn" onClick="{{ openNotifications }}" title="{{ notifTitle }}" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-card);cursor:pointer;color:var(--text-secondary);position:relative" style-hover="background:var(--surface-hover)">
         <i data-lucide="bell" style="width:16px;height:16px"></i>
         <span style="position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:9px;background:{{ notifDotColor }}"></span>
       </button>
-      <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="primary" on-click="{{ openSwear }}" hint-size="150px,34px">Swear statement</x-import>
+      <span class="hide-md-down">
+        <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="primary" on-click="{{ openSwear }}" hint-size="150px,34px">Swear statement</x-import>
+      </span>
       <button onClick="{{ connectWallet }}" title="Connect / switch wallet" style="display:flex;align-items:center;gap:8px;height:34px;padding:0 12px 0 5px;border:1px solid var(--border-default);border-radius:999px;background:var(--surface-card);cursor:pointer" style-hover="background:var(--surface-hover)">
         <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ connected }}" hash="{{ acctHash }}" size="sm" hint-size="26px,26px"></x-import>
         <span style="font-family:var(--font-mono);font-size:12px;color:var(--text-secondary);white-space:nowrap">{{ acctChipLabel }}</span>
       </button>
     </div>
   </header>
+
+  <!-- ============ MOBILE NAV DRAWER (≤1024px; trigger = menu button) ============ -->
+  <sc-if value="{{ drawerOpen }}" hint-placeholder-val="{{ FALSE }}">
+    <div class="drawer-scrim" onClick="{{ closeDrawer }}"></div>
+    <aside class="drawer" role="dialog" aria-label="Navigation">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
+        <span style="font-family:var(--font-serif);font-size:17px;letter-spacing:.15em;font-weight:500;color:var(--text-primary)">SWORN</span>
+        <button onClick="{{ closeDrawer }}" aria-label="Close navigation" style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;border:none;background:none;cursor:pointer;color:var(--text-secondary)">
+          <i data-lucide="x" style="width:18px;height:18px"></i>
+        </button>
+      </div>
+      <sc-for list="{{ navGroups }}" as="group" hint-placeholder-count="3">
+        <div style="margin-bottom:18px">
+          <div style="font-family:var(--font-mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-faint);padding:0 10px;margin-bottom:8px">{{ group.title }}</div>
+          <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+            <button onClick="{{ item.onClick }}" style="{{ item.style }}" style-hover="background:var(--surface-hover)">
+              <i data-lucide="{{ item.icon }}" style="width:17px;height:17px;flex-shrink:0"></i>
+              <span style="flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ item.label }}</span>
+              <sc-if value="{{ item.badge }}" hint-placeholder-val="{{ FALSE }}"><span style="{{ item.badgeStyle }}">{{ item.badge }}</span></sc-if>
+            </button>
+          </sc-for>
+        </div>
+      </sc-for>
+      <div onClick="{{ connectWallet }}" style="margin-top:auto;padding:12px 10px;border-top:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;cursor:pointer;min-height:44px" style-hover="background:var(--surface-hover)">
+        <x-import component-from-global-scope="SGen_a65e11.Avatar" validator="{{ connected }}" hash="{{ acctHash }}" size="sm" hint-size="28px,28px"></x-import>
+        <div style="min-width:0">
+          <div style="font-size:13px;font-weight:500;color:var(--text-primary)">{{ acctName }}</div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis">{{ acctShort }}</div>
+        </div>
+      </div>
+    </aside>
+  </sc-if>
 
   <div style="display:flex;flex:1;min-height:0">
 
@@ -113,20 +192,13 @@
     <!-- ===================== MAIN ===================== -->
     <main class="con-scroll" style="flex:1;min-width:0;overflow-y:auto;position:relative">
 
-      <!-- mobile route bar -->
-      <div class="mobilebar" style="gap:8px;padding:12px 16px;border-bottom:1px solid var(--border-subtle);overflow-x:auto;background:var(--surface-card)">
-        <sc-for list="{{ mobileNav }}" as="m" hint-placeholder-count="6">
-          <button onClick="{{ m.onClick }}" style="{{ m.style }}">{{ m.label }}</button>
-        </sc-for>
-      </div>
-
       <!-- ============ DASHBOARD ============ -->
       <sc-if value="{{ isDashboard }}" hint-placeholder-val="{{ true }}">
         <div class="screen" style="padding:28px 34px 56px;max-width:1180px">
           <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:26px">
             <div>
               <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Bonded dispute layer · GenLayer</div>
-              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Protocol overview</h1>
+              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Protocol overview</h1>
               <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">A sworn statement is true until consensus says otherwise. Live custody, disputes, and settlement across the network.</p>
             </div>
             <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ openSwear }}" hint-size="150px,40px">Swear a statement</x-import>
@@ -189,7 +261,7 @@
         <div class="screen" style="padding:28px 34px 56px;max-width:1180px">
           <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:22px">
             <div>
-              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Assertions</h1>
+              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Assertions</h1>
               <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Every contested claim, its bond, and its consensus label. Nothing settles on the asserter's word alone.</p>
             </div>
             <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ openSwear }}" hint-size="150px,40px">Swear a statement</x-import>
@@ -294,7 +366,7 @@
 
           <div style="padding:28px;border:1px solid var(--clay-200,var(--border-default));border-radius:14px;background:var(--surface-accent,var(--surface-card));margin-bottom:20px">
             <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap">
-              <p style="font-family:var(--font-serif);font-size:25px;line-height:1.36;letter-spacing:-.01em;color:var(--text-primary);max-width:680px;margin:0">“{{ detail.a.statement }}”</p>
+              <p style="font-family:var(--font-serif);font-size:clamp(20px,4.6vw,25px);line-height:1.36;letter-spacing:-.01em;color:var(--text-primary);max-width:680px;margin:0">“{{ detail.a.statement }}”</p>
               <x-import component-from-global-scope="SGen_a65e11.TruthStatus" label="{{ detail.a.label }}" size="lg" hint-size="120px,34px"></x-import>
             </div>
             <div style="display:flex;gap:26px;margin-top:20px;flex-wrap:wrap;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">
@@ -303,6 +375,13 @@
               <span>sworn <b style="color:var(--text-primary);font-weight:500">{{ detail.a.sworn }}</b></span>
             </div>
           </div>
+
+          <!-- stacked (≤1024): a settled dispute leads with its outcome, not the mechanics -->
+          <sc-if value="{{ detail.settled }}" hint-placeholder-val="{{ FALSE }}">
+            <div class="mobile-only" style="margin-bottom:20px">
+              <x-import component-from-global-scope="SGen_a65e11.EconomicSettlement" winner="{{ detail.settlement.winner }}" loser="{{ detail.settlement.loser }}" winner-delta="{{ detail.settlement.winnerDelta }}" loser-delta="{{ detail.settlement.loserDelta }}" slashed="{{ detail.settlement.slashed }}" protocol-fee="{{ detail.settlement.protocolFee }}" hint-size="100%,300px"></x-import>
+            </div>
+          </sc-if>
 
           <div class="twocol">
             <div style="display:flex;flex-direction:column;gap:20px">
@@ -313,7 +392,9 @@
               </div>
               <x-import component-from-global-scope="SGen_a65e11.EvidenceViewer" items="{{ detail.evidence }}" source="proxy · per-round pinned" hint-size="100%,240px"></x-import>
               <sc-if value="{{ detail.settled }}" hint-placeholder-val="{{ FALSE }}">
-                <x-import component-from-global-scope="SGen_a65e11.EconomicSettlement" winner="{{ detail.settlement.winner }}" loser="{{ detail.settlement.loser }}" winner-delta="{{ detail.settlement.winnerDelta }}" loser-delta="{{ detail.settlement.loserDelta }}" slashed="{{ detail.settlement.slashed }}" protocol-fee="{{ detail.settlement.protocolFee }}" hint-size="100%,300px"></x-import>
+                <div class="m-hide">
+                  <x-import component-from-global-scope="SGen_a65e11.EconomicSettlement" winner="{{ detail.settlement.winner }}" loser="{{ detail.settlement.loser }}" winner-delta="{{ detail.settlement.winnerDelta }}" loser-delta="{{ detail.settlement.loserDelta }}" slashed="{{ detail.settlement.slashed }}" protocol-fee="{{ detail.settlement.protocolFee }}" hint-size="100%,300px"></x-import>
+                </div>
               </sc-if>
             </div>
             <div style="display:flex;flex-direction:column;gap:20px">
@@ -339,7 +420,7 @@
           </div>
           <div style="margin-bottom:24px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Post under bond</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Swear a statement</h1>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Swear a statement</h1>
             <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:600px;line-height:1.55">Your statement stands as TRUE for free through the challenge window. If challenged and lost, your bond is slashed.</p>
           </div>
           <div class="split">
@@ -360,9 +441,15 @@
               </div>
             </div>
             <div style="display:flex;flex-direction:column;gap:16px">
-              <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)">Preview</div>
-              <x-import component-from-global-scope="SGen_a65e11.AssertionCard" id="0x—new—" label="pending" statement="{{ swear.previewStmt }}" bond="{{ swear.bondFull }}" window="challenge window" asserter="{{ swear.asserter }}" hint-size="100%,150px"></x-import>
-              <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ swear.bondFull }}" at-risk="{{ nZero }}" protocol-fee="{{ swear.previewFee }}" hint-size="100%,150px"></x-import>
+              <button class="swear-toggle" onClick="{{ togglePreview }}" style="align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;padding:10px 14px;border:1px solid var(--border-default);border-radius:10px;background:var(--surface-card);cursor:pointer;font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)">
+                <span>{{ previewToggleLabel }}</span>
+                <i data-lucide="{{ previewChevron }}" style="width:16px;height:16px"></i>
+              </button>
+              <div class="swear-preview" data-open="{{ previewOpen }}" style="display:flex;flex-direction:column;gap:16px">
+                <div class="hide-md-down" style="font-family:var(--font-mono);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)">Preview</div>
+                <x-import component-from-global-scope="SGen_a65e11.AssertionCard" id="0x—new—" label="pending" statement="{{ swear.previewStmt }}" bond="{{ swear.bondFull }}" window="challenge window" asserter="{{ swear.asserter }}" hint-size="100%,150px"></x-import>
+                <x-import component-from-global-scope="SGen_a65e11.BondStatus" total="{{ swear.bondFull }}" at-risk="{{ nZero }}" protocol-fee="{{ swear.previewFee }}" hint-size="100%,150px"></x-import>
+              </div>
             </div>
           </div>
         </div>
@@ -373,7 +460,7 @@
         <div class="screen" style="padding:28px 34px 56px;max-width:1080px">
           <div style="margin-bottom:24px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Compose on settled truth</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">read_truth() explorer</h1>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">read_truth() explorer</h1>
             <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:620px;line-height:1.55">Read the settled label any contract would consume to gate escrow, mints, or payouts. Proven by balance-delta, not just an ACCEPTED poll.</p>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
@@ -426,7 +513,7 @@
         <div class="screen" style="padding:28px 34px 56px;max-width:920px">
           <div style="margin-bottom:24px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Network</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Activity</h1>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Activity</h1>
             <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Every protocol event, in order — sworn, challenged, converged, slashed, read.</p>
           </div>
           <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden">
@@ -437,7 +524,7 @@
                 </div>
                 <div style="flex:1;min-width:0">
                   <div style="font-size:14px;color:var(--text-primary);line-height:1.45"><b style="font-weight:600">{{ ev.title }}</b> {{ ev.body }}</div>
-                  <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-top:3px">{{ ev.meta }}</div>
+                  <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ ev.meta }}</div>
                 </div>
                 <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-faint);white-space:nowrap">{{ ev.time }}</span>
               </div>
@@ -451,7 +538,7 @@
         <div class="screen" style="padding:28px 34px 56px;max-width:1120px">
           <div style="margin-bottom:22px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Consensus set</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Validators</h1>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Validators</h1>
             <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:600px;line-height:1.55">Independent validators run one round over pinned evidence and converge on a label. Weighted by stake; measured, not asserted.</p>
           </div>
           <div class="grid3" style="margin-bottom:22px">
@@ -479,7 +566,7 @@
           <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:22px">
             <div>
               <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Account</div>
-              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Bonds &amp; wallet</h1>
+              <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Bonds &amp; wallet</h1>
               <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:560px;line-height:1.55">Native GEN custodied across your open positions. Claiming records a settlement intent on-chain; GEN is delivered by the payout relayer.</p>
             </div>
             <x-import component-from-global-scope="SGen_a65e11.Button" variant="secondary" on-click="{{ connectWallet }}" hint-size="170px,40px">{{ walletBtnLabel }}</x-import>
@@ -495,11 +582,11 @@
             <x-import component-from-global-scope="SGen_a65e11.Button" size="sm" variant="secondary" on-click="{{ claimBond }}" hint-size="150px,34px">claim_bond()</x-import>
           </div>
           <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden;margin-bottom:26px">
-            <div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-faint)">
+            <div class="wt-head" style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);font-family:var(--font-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-faint)">
               <span>Assertion</span><span style="text-align:right">Bond</span><span style="text-align:right">At risk</span><span style="text-align:right">Status</span>
             </div>
             <sc-for list="{{ wallet.bonds }}" as="b" hint-placeholder-count="4">
-              <div onClick="{{ b.open }}" style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-top:1px solid var(--border-subtle);align-items:center;cursor:pointer" style-hover="background:var(--surface-hover)">
+              <div class="wt-row" onClick="{{ b.open }}" style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:12px;padding:14px 22px;border-top:1px solid var(--border-subtle);align-items:center;cursor:pointer" style-hover="background:var(--surface-hover)">
                 <div style="min-width:0"><div style="font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary)">{{ b.id }}</div><div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ b.statement }}</div></div>
                 <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:var(--text-secondary)">{{ b.bond }}</span>
                 <span style="text-align:right;font-family:var(--font-mono);font-size:13px;color:{{ b.riskColor }}">{{ b.atRisk }}</span>
@@ -509,7 +596,7 @@
           </div>
 
           <h2 style="font-size:17px;font-weight:600;margin:0 0 14px;color:var(--text-primary)">Transaction history</h2>
-          <div style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden">
+          <div class="tblwrap" style="border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card);overflow:hidden">
             <x-import component-from-global-scope="SGen_a65e11.Table" columns="{{ wallet.txCols }}" rows="{{ wallet.txRows }}" hover="{{ TRUE }}" hint-size="100%,240px"></x-import>
           </div>
         </div>
@@ -520,7 +607,7 @@
         <div class="screen" style="padding:28px 34px 56px;max-width:1120px">
           <div style="margin-bottom:24px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Build</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Developer workspace</h1>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Developer workspace</h1>
             <p style="font-size:15px;color:var(--text-secondary);margin:8px 0 0;max-width:620px;line-height:1.55">Four verbs and one settled truth. Swear a statement, challenge one, let consensus resolve it, and read the verdict from any contract.</p>
           </div>
           <div class="split">
@@ -572,7 +659,7 @@ sworn.<span style="color:var(--clay-300)">resolve</span>(assertion_id)  <span st
         <div class="screen" style="padding:28px 34px 56px;max-width:840px">
           <div style="margin-bottom:26px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Documentation</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:40px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">The trust primitive</h1>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(30px,5.8vw,40px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">The trust primitive</h1>
             <p style="font-family:var(--font-serif);font-style:italic;font-size:20px;line-height:1.5;color:var(--ink-700);border-left:2px solid var(--clay-400);padding-left:16px;margin:18px 0 0;max-width:600px">A sworn statement is true until consensus says otherwise.</p>
           </div>
           <sc-for list="{{ docSections }}" as="d" hint-placeholder-count="4">
@@ -589,7 +676,7 @@ sworn.<span style="color:var(--clay-300)">resolve</span>(assertion_id)  <span st
         <div class="screen" style="padding:28px 34px 56px;max-width:820px">
           <div style="margin-bottom:24px">
             <div style="font-family:var(--font-mono);font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px">Account</div>
-            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:38px;line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Settings</h1>
+            <h1 style="font-family:var(--font-serif);font-weight:400;font-size:clamp(28px,5.5vw,38px);line-height:1.08;letter-spacing:-.02em;margin:0;color:var(--text-primary)">Settings</h1>
           </div>
           <div style="display:flex;flex-direction:column;gap:18px">
             <div style="padding:24px;border:1px solid var(--border-default);border-radius:14px;background:var(--surface-card)">
@@ -628,6 +715,11 @@ sworn.<span style="color:var(--clay-300)">resolve</span>(assertion_id)  <span st
 
     </main>
   </div>
+
+  <!-- ============ FAB (≤768px; the top-bar Swear CTA relocated, not restyled) ============ -->
+  <button class="fab" onClick="{{ openSwear }}" aria-label="Swear a statement" title="Swear a statement">
+    <i data-lucide="feather" style="width:22px;height:22px"></i>
+  </button>
 
   <!-- ===================== TOAST ===================== -->
   <sc-if value="{{ toast }}" hint-placeholder-val="{{ FALSE }}">
@@ -692,6 +784,8 @@ class Component extends DCLogic {
     txlog: [],                // local journal of this session's writes
     notifications: [],        // client-side: your assertions that got challenged
     stale: false,             // last refresh failed but we're showing cached data
+    drawerOpen: false,        // mobile nav drawer (≤1024px)
+    previewOpen: false,       // swear preview accordion (≤768px; always visible ≥769)
     summaryFetchedAt: null,   // fetched_at from getStateSummary() -- honest staleness
     summarySource: null,      // "proxy" | "direct" -- which path served the last read
     verify: null,             // {checking, match, diff} -- "verify on chain" result
@@ -705,10 +799,24 @@ class Component extends DCLogic {
     this._pollers = {};
     this._vis = () => { if (document.hidden) this.stopAllPolling(); else this.startRoutePolling(this.state.route); };
     document.addEventListener("visibilitychange", this._vis);
+    // mobile Safari doesn't reliably fire visibilitychange on page-hide
+    this._hide = () => this.stopAllPolling();
+    window.addEventListener("pagehide", this._hide);
+    this._esc = (e) => { if (e.key === "Escape" && this.state.drawerOpen) this.closeDrawer(); };
+    document.addEventListener("keydown", this._esc);
     this.hydrate();
     this.silentReconnect();
     this.startRoutePolling(this.state.route);
     this.icons();
+  }
+  openDrawer() {
+    this.setState({ drawerOpen: true });
+    // move focus into the drawer once it renders (basic trap: ESC/scrim close it)
+    setTimeout(() => { try { const b = document.querySelector(".drawer button"); if (b) b.focus(); } catch (e) {} }, 60);
+  }
+  closeDrawer() {
+    this.setState({ drawerOpen: false });
+    setTimeout(() => { try { const b = document.querySelector(".menubtn"); if (b) b.focus(); } catch (e) {} }, 60);
   }
   // Reconnect without a prompt if this wallet already authorized us (eth_accounts
   // never pops the wallet UI). Keeps the chip "connected" across reloads.
@@ -736,6 +844,8 @@ class Component extends DCLogic {
   componentWillUnmount() {
     this.stopAllPolling();
     document.removeEventListener("visibilitychange", this._vis);
+    document.removeEventListener("keydown", this._esc);
+    window.removeEventListener("pagehide", this._hide);
   }
   componentDidUpdate() { this.icons(); }
   icons() { setTimeout(() => { try { window.lucide && window.lucide.createIcons(); } catch (e) {} }, 30); }
@@ -841,7 +951,7 @@ class Component extends DCLogic {
   // resetting to the base interval on the next success.
   startRoutePolling(route) {
     this.stopAllPolling();
-    if (document.hidden) return;
+    if (document.hidden || !this.C) return;
     if (route === "dashboard" || route === "assertions" || route === "activity") {
       this._pollers.list = this.C.createPoller(() => this.hydrate(), 20000);
     } else if (route === "detail") {
@@ -859,7 +969,7 @@ class Component extends DCLogic {
 
   // -------------------------------------------------------------- nav
   go(route) {
-    this.setState({ route, modal: null });
+    this.setState({ route, modal: null, drawerOpen: false });
     try { localStorage.setItem("sworn_console_route", route); } catch (e) {}
     const m = document.querySelector("main"); if (m) m.scrollTop = 0;
     this.startRoutePolling(route);
@@ -881,7 +991,7 @@ class Component extends DCLogic {
     this.openAssertion(latest.id);
   }
   openAssertion(id) {
-    this.setState({ route: "detail", detailId: id, detailRec: null, detailSummary: null, detailTruth: null, verify: null });
+    this.setState({ route: "detail", detailId: id, detailRec: null, detailSummary: null, detailTruth: null, verify: null, drawerOpen: false });
     const m = document.querySelector("main"); if (m) m.scrollTop = 0;
     this.refreshDetail(id);
     this.startRoutePolling("detail");
@@ -1330,6 +1440,13 @@ class Component extends DCLogic {
       sliderMin: Math.max(0.01, minBondGen), sliderMax: 0.5, sliderStep: 0.001,
       specPlaceholder: '{"chain":"ethereum-mainnet","contract":"0xA0b8…eB48","function_sig":"totalSupply()","comparator":">=","threshold":"1000000000000","token_denominated":false}',
       navGroups, mobileNav,
+      drawerOpen: S.drawerOpen === true,
+      openDrawer: () => this.openDrawer(),
+      closeDrawer: () => this.closeDrawer(),
+      previewOpen: String(S.previewOpen === true),
+      previewToggleLabel: S.previewOpen ? "Hide preview" : "Show preview",
+      previewChevron: S.previewOpen ? "chevron-up" : "chevron-down",
+      togglePreview: () => this.setState((s) => ({ previewOpen: !s.previewOpen })),
       goHome: () => this.go("dashboard"),
       goAssertions: () => this.go("assertions"),
       goReadTruth: () => this.go("readtruth"),

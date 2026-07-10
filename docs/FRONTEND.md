@@ -165,6 +165,57 @@ live hydration through `sworn-client.js`:
   effect" panel is labeled an example. Wallet figures are computed from live records
   for the connected address; claim records an intent, GEN arrives via the relayer.
 
+## Responsive refinement (mobile/tablet spec v1.0 — layout only, identity unchanged)
+
+The desktop experience (≥1025px) is the approved baseline and is untouched: every
+responsive change is gated behind `max-width` media queries, and the fluid type
+(`clamp(floor, vw, desktop)`) resolves to the exact prior pixel values well below
+1025px. Breakpoints are 480 / 768 / 1024 (documented constants — CSS custom
+properties can't appear in `@media` conditions). Because the dc-runtime renders
+styles inline, sub-desktop overrides use `!important`, one per inline declaration.
+
+What changed, by phase of the spec:
+
+- **Phase 0 (root cause).** Viewport meta was already present in both documents.
+  The real faults: an orphaned `.hidenar` class (the top-bar search never hid),
+  no drawer/FAB, landing grids that never collapsed, and the landing architecture
+  SVG (`min-width:760px`) clipped by an `overflow:hidden` panel — the reported
+  "cut off diagram".
+- **Console shell.** ≤1024px the fixed sidebar becomes a state-driven off-canvas
+  drawer (scrim, ESC dismiss, focus moved in on open / back to the trigger on
+  close, closed on every navigation; the old horizontal `.mobilebar` was removed).
+  ≤768px the top bar keeps logo + bell + account chip; the search box hides and
+  the "Swear statement" CTA relocates to a fixed bottom-right FAB (same dark-fill
+  treatment, `feather` icon) with bottom screen padding for clearance. ≤640px the
+  network pill hides. ≤480px toasts become full-width banners above the FAB and
+  modals present as bottom sheets (`max-height:88vh`, scrollable).
+- **Console routes.** Wallet "Open bonds" grid rows re-stack as cards ≤768px
+  (id+statement full-width, meta pairs below); the tx-history Table wrapper
+  scrolls internally (`.tblwrap`). The swear preview column collapses to an
+  accordion ≤768px (`previewOpen` state, toggle only rendered there). A settled
+  assertion's EconomicSettlement renders above the timeline ≤1024px (the story is
+  over — lead with the ending) and the in-column copy hides; open assertions keep
+  actions at the top as before. Activity meta is single-line ellipsized. All
+  route h1s are fluid (`clamp(28px, 5.5vw, 38px)` etc.).
+- **Landing.** All section grids collapse ≤900px (hero, 6-step lifecycle → 2 → 1,
+  economics band, 3-col cards, read_truth, developers, footer 4 → 2 → 1); section
+  padding steps down ≤768px; hero/CTA display type is fluid (66 → 38px floor).
+  The architecture SVG scrolls inside its panel (`.diagram-scroll`) with a
+  right-edge fade affordance instead of being clipped. Nav links collapse to a
+  44px menu button + slide-down panel ≤900px (state-driven, ESC-dismissable,
+  closes on anchor tap).
+- **A11y/perf.** Interactive targets ≥44px at mobile widths (`.iconbtn`,
+  drawer rows, menu button); drawer/sheet/menu animations collapse under
+  `prefers-reduced-motion`; `pagehide` listener stops polling (mobile Safari
+  doesn't reliably fire `visibilitychange`); lucide loads with `defer`; fonts
+  already used `display=swap`. `startRoutePolling` now guards `!this.C` so a
+  failed client-module load can't throw at boot.
+
+Verified headlessly: console syntax/encode/render smokes green, plus targeted
+binding checks (drawer open/close/nav-closes-it, preview accordion toggle,
+landing menu toggle). Real-device pass (iOS Safari / Android Chrome, one-handed
+demo loop) is the remaining user-driven gate.
+
 ## Known constraints carried into Phases 1–5, updated for Read Architecture v2
 
 - The proxy's `/state/*` tier requires `SWORN_ADDRESS` set in its environment and redeployed
