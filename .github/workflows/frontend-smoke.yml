@@ -1,8 +1,11 @@
 name: frontend-smoke
 
 # Phase 7 CI gate for the SWORN console integration. Two tiers:
-#  - offline (hard gate): the DCLogic script must compile, and the committed
-#    frontend/sworn-config.js address must match deploy/sworn.deployment.json.
+#  - offline (hard gate): the DCLogic script must compile, the committed
+#    frontend/sworn-config.js address must match deploy/sworn.deployment.json,
+#    and (Read Architecture v2) proxy/README.md's documented SWORN_ADDRESS
+#    must match it too -- the proxy's cached-read tier silently 503s if this
+#    drifts after a redeploy, same failure shape as a stale frontend config.
 #  - live (non-blocking): read-only round-trips against the deployed contract.
 #    Kept continue-on-error so Bradbury-testnet flakiness doesn't red-X every
 #    push, while the live smoke still runs and is visible in the check output.
@@ -11,11 +14,13 @@ on:
   push:
     paths:
       - "frontend/**"
+      - "proxy/**"
       - "deploy/sworn.deployment.json"
       - ".github/workflows/frontend-smoke.yml"
   pull_request:
     paths:
       - "frontend/**"
+      - "proxy/**"
       - "deploy/sworn.deployment.json"
 
 jobs:
@@ -36,6 +41,19 @@ jobs:
           echo "deploy address:   $dep"
           if [ "$cfg" != "$dep" ]; then
             echo "::error::frontend/sworn-config.js is stale — run scripts/gen_frontend_config.py after redeploy"
+            exit 1
+          fi
+      - name: proxy SWORN_ADDRESS docs match pinned deployment
+        run: |
+          # proxy/README.md documents the real value only so this check has something
+          # to anchor on -- the actual Render env var is set by hand and can't be
+          # checked from CI, but a doc/deploy drift is the same class of bug.
+          doc=$(grep -i 'SWORN_ADDRESS' proxy/README.md | grep -oiE '0x[0-9a-f]{40}' | head -1)
+          dep=$(grep -i '"address"' deploy/sworn.deployment.json | grep -oiE '0x[0-9a-f]{40}' | head -1)
+          echo "proxy README address: $doc"
+          echo "deploy address:       $dep"
+          if [ "$doc" != "$dep" ]; then
+            echo "::error::proxy/README.md's documented SWORN_ADDRESS is stale — update it (and the Render env var) after redeploy"
             exit 1
           fi
       - name: DCLogic script compiles

@@ -4,7 +4,33 @@ Phase 5 wires the Claude Design frontend (Landing + Console) to the live SWORN
 contract per the integration spec. This file records the load-bearing decisions
 and their verification, in the same spirit as `GENLAYER-FEEDBACK.md`.
 
-## Read transport: hand-rolled raw `gen_call` — zero dependencies (DECIDED, verified live)
+## Read Architecture v2: proxy-cached reads, direct RPC as fallback (DECIDED, verified live)
+
+GenLayer founder feedback after the RPC-flakiness reports: the public Bradbury RPC is a shared
+resource across every developer on the testnet, and the original design (every browser doing its
+own N+1 direct reads) doesn't scale with traffic. `proxy/app.py` (already deployed for the
+ONCHAIN_METRIC `eth_call` proxy) now also serves `GET /state/summary` and
+`GET /state/assertion/<id>` — a cached, single-upstream-reader tier (single-flight,
+stale-while-revalidate, `ETag`/304, disk-persisted so cold starts degrade to staleness not a
+blank page). `sworn-client.js`'s `getStateSummary()`/`getStateAssertion(id)` try this first and
+fall back to the direct `gen_call` path (below) automatically on any failure — same return shape
+either way, so `hydrate()`/`refreshDetail()` don't branch on which path served the read. This
+collapses the browser's own N+1 (`hydrate()` no longer calls `getParams`/`listAssertions`/
+`getAssertionsBatch` separately) into one request when the proxy is warm. Full design + mechanics
++ acceptance-gate verification: [`proxy/README.md`](../proxy/README.md#read-architecture-v2--shared-rpc-friendly-cached-reads)
+and [`GENLAYER-FEEDBACK.md`](GENLAYER-FEEDBACK.md#phase-5-frontend--read-architecture-v2).
+
+**Trust framing:** the proxy cache is a performance layer, never a truth layer — writes never
+touch it, and the assertion detail page has a "verify on chain" action
+(`sworn-client.js::verifyOnChain(id)`) that re-reads straight from the chain, bypassing the cache
+entirely, so nobody has to trust the proxy to read SWORN's verdicts.
+
+**Polling etiquette** (`createPoller` in `sworn-client.js`, used for all route polling): jittered
+base interval (±20%, so many open tabs don't poll in lockstep), exponential backoff on failure
+(2s → 4s → 8s, capped 60s, reset to base on the next success), and in-flight-request coalescing
+per cache key so a slow proxy response can't trigger a pile of duplicate requests.
+
+## Read transport (direct-RPC fallback path): hand-rolled raw `gen_call` — zero dependencies (DECIDED, verified live)
 
 The browser read path does **not** use genlayer-js. `frontend/sworn-client.js`
 replicates the proven Python `scripts/_gl.py::raw_read` wire format directly:
@@ -139,7 +165,15 @@ live hydration through `sworn-client.js`:
   effect" panel is labeled an example. Wallet figures are computed from live records
   for the connected address; claim records an intent, GEN arrives via the relayer.
 
-## Known constraints carried into Phases 1–5
+## Known constraints carried into Phases 1–5, updated for Read Architecture v2
+
+- The proxy's `/state/*` tier requires `SWORN_ADDRESS` set in its environment and redeployed
+  after every contract redeploy (address rotates) — the CI offline gate checks
+  `proxy/README.md`'s documented value against `deploy/sworn.deployment.json`, but the actual
+  Render env var is set by hand and isn't CI-checkable.
+- Until the proxy is redeployed with the new endpoints, `/state/*` 404s and every read silently
+  and correctly falls back to the direct path — zero regression, just no upstream-load reduction
+  yet.
 
 - `list_assertions` returns ids only → N+1 `get_assertion`, batched (cap 5),
   fine at testnet scale.

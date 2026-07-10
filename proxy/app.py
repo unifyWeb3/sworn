@@ -28,12 +28,13 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import time
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 import requests
 from bs4 import BeautifulSoup
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from flask import Flask, jsonify, request
 
 CACHE_DIR = os.environ.get("CACHE_DIR", "/data/cache")
@@ -301,6 +302,370 @@ def rpc_proxy():
         json.dumps(obj, separators=(",", ":"), sort_keys=True),
         mimetype="application/json",
     )
+
+
+# ====================================================================== #
+#  Read Architecture v2 -- shared-RPC-friendly cached state tier          #
+#  (see docs/FRONTEND.md and README "trust framing") -- Phase: post-launch #
+# ====================================================================== #
+# GenLayer founder feedback after the RPC-flakiness reports: rate limits were
+# raised, but the real fix is architectural -- the public Bradbury RPC is a
+# shared resource across every dev on the testnet, and a frontend where every
+# visitor's browser is an independent chain reader does not scale with
+# traffic. This proxy becomes the SINGLE upstream reader for SWORN's console;
+# any number of browsers read this cache instead. It is a performance layer
+# over public chain state, not a truth layer -- writes never touch it, and
+# the browser keeps its direct-gen_call fallback (sworn-client.js) so nobody
+# has to trust this cache to read SWORN's verdicts; "verify on chain" bypasses
+# it entirely.
+GL_RPC_URL = os.environ.get("GL_RPC_URL", "https://rpc-bradbury.genlayer.com").strip()
+SWORN_ADDRESS = os.environ.get("SWORN_ADDRESS", "").strip()
+STATE_TTL = int(os.environ.get("STATE_TTL", "12"))
+DETAIL_TTL = int(os.environ.get("DETAIL_TTL", "5"))
+GL_READ_TIMEOUT = 10
+GL_READ_RETRIES = 2
+GL_READ_BACKOFF = [0.3, 0.9]
+ZERO_ADDR = "0x0000000000000000000000000000000000000000"
+# rpc-bradbury.genlayer.com sits behind Cloudflare, which bot-challenges the
+# default python-requests UA (403 "Just a moment..." HTML, not JSON) -- same
+# class of issue as DDG_HEADERS above. A real-browser UA passes cleanly.
+GL_RPC_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"),
+    "Accept": "application/json",
+    "Content-Type": "application/json",
+}
+if not SWORN_ADDRESS:
+    print("[state] WARNING: SWORN_ADDRESS not set -- /state/* will 503", flush=True)
+
+# -- GenLayer calldata codec, ported byte-for-byte from frontend/sworn-client.js
+# (itself checked against genlayer_py by frontend/smoke_encode.mjs), so a read
+# built here decodes identically to the browser's own direct-RPC fallback path.
+_T_PINT, _T_NINT, _T_BYTES, _T_STR, _T_ARR, _T_MAP = 1, 2, 3, 4, 5, 6
+_S_NULL, _S_FALSE, _S_TRUE, _S_ADDR = 0, 1 << 3, 2 << 3, (3 << 3) | 0
+
+
+def _uleb128(n: int, out: bytearray) -> None:
+    if n == 0:
+        out.append(0)
+        return
+    while n > 0:
+        cur = n & 0x7F
+        n >>= 7
+        if n > 0:
+            cur |= 0x80
+        out.append(cur)
+
+
+def _calldata_encode_impl(b, mem: bytearray) -> None:
+    if b is None:
+        mem.append(_S_NULL)
+    elif b is True:
+        mem.append(_S_TRUE)
+    elif b is False:
+        mem.append(_S_FALSE)
+    elif isinstance(b, int):
+        if b >= 0:
+            _uleb128((b << 3) | _T_PINT, mem)
+        else:
+            _uleb128(((-b - 1) << 3) | _T_NINT, mem)
+    elif isinstance(b, (bytes, bytearray)):
+        _uleb128((len(b) << 3) | _T_BYTES, mem)
+        mem.extend(b)
+    elif isinstance(b, str):
+        bts = b.encode("utf-8")
+        _uleb128((len(bts) << 3) | _T_STR, mem)
+        mem.extend(bts)
+    elif isinstance(b, list):
+        _uleb128((len(b) << 3) | _T_ARR, mem)
+        for item in b:
+            _calldata_encode_impl(item, mem)
+    elif isinstance(b, dict):
+        keys = sorted(b.keys())
+        _uleb128((len(keys) << 3) | _T_MAP, mem)
+        for k in keys:
+            kb = k.encode("utf-8")
+            _uleb128(len(kb), mem)
+            mem.extend(kb)
+            _calldata_encode_impl(b[k], mem)
+    else:
+        raise TypeError(f"calldata: invalid type {type(b)}")
+
+
+def calldata_encode(x) -> bytes:
+    mem = bytearray()
+    _calldata_encode_impl(x, mem)
+    return bytes(mem)
+
+
+def calldata_decode(mem: bytes):
+    pos = [0]
+
+    def read_uleb() -> int:
+        ret, off = 0, 0
+        while True:
+            m = mem[pos[0]]
+            pos[0] += 1
+            ret |= (m & 0x7F) << off
+            off += 7
+            if (m & 0x80) == 0:
+                return ret
+
+    def impl():
+        code = read_uleb()
+        typ = code & 7
+        if typ == 0:
+            if code == _S_NULL:
+                return None
+            if code == _S_FALSE:
+                return False
+            if code == _S_TRUE:
+                return True
+            if code == _S_ADDR:
+                addr = mem[pos[0]:pos[0] + 20]
+                pos[0] += 20
+                return "0x" + addr.hex()
+            raise ValueError(f"calldata: unknown special {code}")
+        val = code >> 3
+        if typ == _T_PINT:
+            return val
+        if typ == _T_NINT:
+            return -val - 1
+        if typ == _T_BYTES:
+            out = bytes(mem[pos[0]:pos[0] + val]); pos[0] += val; return out
+        if typ == _T_STR:
+            out = mem[pos[0]:pos[0] + val].decode("utf-8"); pos[0] += val; return out
+        if typ == _T_ARR:
+            return [impl() for _ in range(val)]
+        if typ == _T_MAP:
+            out = {}
+            for _ in range(val):
+                le = read_uleb()
+                key = mem[pos[0]:pos[0] + le].decode("utf-8"); pos[0] += le
+                out[key] = impl()
+            return out
+        raise ValueError(f"calldata: invalid type {typ}")
+
+    res = impl()
+    if pos[0] != len(mem):
+        raise ValueError(f"calldata: unparsed tail at {pos[0]}/{len(mem)}")
+    return res
+
+
+def _rlp_encode(item) -> bytes:
+    def len_prefix(length: int, offset: int) -> bytes:
+        if length < 56:
+            return bytes([offset + length])
+        parts = []
+        l = length
+        while l > 0:
+            parts.insert(0, l & 0xFF)
+            l >>= 8
+        return bytes([offset + 55 + len(parts)] + parts)
+
+    if isinstance(item, (bytes, bytearray)):
+        if len(item) == 1 and item[0] < 0x80:
+            return bytes(item)
+        return len_prefix(len(item), 0x80) + bytes(item)
+    if isinstance(item, list):
+        parts = [_rlp_encode(i) for i in item]
+        total = sum(len(p) for p in parts)
+        return len_prefix(total, 0xC0) + b"".join(parts)
+    raise TypeError("rlp: unsupported type")
+
+
+class ChainUnreachable(Exception):
+    pass
+
+
+def gen_call_read(fn: str, args: list, *, retries: int = GL_READ_RETRIES):
+    """Raw gen_call read against SWORN -- mirrors scripts/_gl.py::raw_read and
+    frontend/sworn-client.js::genCallRead exactly. Retries transient transport
+    failures only; a decoded JSON-RPC error is a real (non-retryable) failure."""
+    if not SWORN_ADDRESS:
+        raise RuntimeError("SWORN_ADDRESS not configured")
+    calldata_obj = {"method": fn, "args": args} if args else {"method": fn}
+    calldata = calldata_encode(calldata_obj)
+    data_hex = "0x" + _rlp_encode([calldata, b"\x00"]).hex()
+    body = {
+        "jsonrpc": "2.0", "id": 1, "method": "gen_call",
+        "params": [{
+            "type": "read", "to": SWORN_ADDRESS, "from": ZERO_ADDR,
+            "data": data_hex, "transaction_hash_variant": "latest-nonfinal",
+        }],
+    }
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            resp = requests.post(GL_RPC_URL, json=body, headers=GL_RPC_HEADERS,
+                                  timeout=GL_READ_TIMEOUT)
+            resp.raise_for_status()
+            obj = resp.json()
+            if obj.get("error"):
+                raise RuntimeError(f"gen_call error: {obj['error']}")
+            result = obj.get("result")
+            payload = result.get("data") if isinstance(result, dict) else result
+            payload = str(payload)
+            if not payload.startswith("0x"):
+                payload = "0x" + payload
+            return calldata_decode(bytes.fromhex(payload[2:]))
+        except RuntimeError:
+            raise  # deterministic application error -- don't retry
+        except Exception as e:
+            last_err = e
+            if attempt < retries:
+                time.sleep(GL_READ_BACKOFF[min(attempt, len(GL_READ_BACKOFF) - 1)])
+    raise ChainUnreachable(str(last_err))
+
+
+def _batch_get_assertions(ids: list, concurrency: int = 3, spacing: float = 0.1) -> list:
+    """Fetch N get_assertion calls politely: capped concurrency + spaced dispatch,
+    so the proxy itself stays a well-behaved RPC citizen (spec sec 3.2) even
+    while it is doing the work of every visitor's browser combined."""
+    results = [None] * len(ids)
+    errors = [None] * len(ids)
+    sem = threading.Semaphore(concurrency)
+
+    def worker(i: int, aid: str) -> None:
+        with sem:
+            try:
+                results[i] = gen_call_read("get_assertion", [aid])
+            except Exception as e:
+                errors[i] = e
+
+    threads = []
+    for i, aid in enumerate(ids):
+        t = threading.Thread(target=worker, args=(i, aid))
+        t.start()
+        threads.append(t)
+        time.sleep(spacing)
+    for t in threads:
+        t.join()
+    for e in errors:
+        if e is not None:
+            raise e
+    return results
+
+
+def _fetch_summary_upstream() -> dict:
+    params = gen_call_read("params", [])
+    ids = gen_call_read("list_assertions", [""])
+    assertions = _batch_get_assertions(ids)
+    print(f"[state] summary upstream refresh: {len(assertions)} assertions", flush=True)
+    return {"params": params, "assertions": assertions, "fetched_at": time.time()}
+
+
+def _fetch_detail_upstream(aid: str) -> dict:
+    assertion = gen_call_read("get_assertion", [aid])
+    dispute = gen_call_read("dispute_summary", [aid])
+    truth = gen_call_read("read_truth", [aid])
+    print(f"[state] detail upstream refresh id={aid}", flush=True)
+    return {"assertion": assertion, "dispute_summary": dispute, "read_truth": truth,
+            "fetched_at": time.time()}
+
+
+def _read_json(path: str):
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return None
+
+
+def _refresh_cache(path: str, lock_path: str, ttl: int, fetch_fn, cold_timeout: int):
+    """Single-flight, stale-while-revalidate cache read.
+
+    A snapshot already on disk is ALWAYS served immediately, even if stale --
+    one caller becomes the (non-blocking) background refresher via a per-key
+    FileLock; every other concurrent caller just gets the last snapshot back,
+    so a slow upstream never queues a stampede. Only a cold cache (no snapshot
+    has ever been written -- first hit ever, or lost the persisted file) blocks,
+    and only the single FileLock winner hits upstream; everyone else racing in
+    during that window waits on the same lock and then reads what it wrote.
+    Returns (snapshot_or_error_dict, http_status).
+    """
+    snap = _read_json(path)
+    now = time.time()
+    if snap is not None:
+        if now - snap.get("fetched_at", 0) < ttl:
+            return snap, 200
+        lock = FileLock(lock_path, timeout=0)
+        try:
+            lock.acquire()
+        except Timeout:
+            return snap, 200  # someone else is already refreshing -- don't pile on
+
+        def _bg():
+            try:
+                fresh = fetch_fn()
+                _atomic_write_json(path, fresh)
+            except Exception as e:
+                print(f"[state] background refresh failed: {e!r}", flush=True)
+            finally:
+                lock.release()
+
+        threading.Thread(target=_bg, daemon=True).start()
+        return snap, 200
+
+    # cold cache -- block for the single winner; everyone else queues on the lock
+    lock = FileLock(lock_path, timeout=cold_timeout)
+    try:
+        with lock:
+            snap = _read_json(path)  # re-check: someone may have won while we waited
+            if snap is not None:
+                return snap, 200
+            fresh = fetch_fn()
+            _atomic_write_json(path, fresh)
+            return fresh, 200
+    except Timeout:
+        return {"error": "chain_unreachable"}, 503
+    except Exception as e:
+        print(f"[state] cold fetch failed: {e!r}", flush=True)
+        return {"error": "chain_unreachable"}, 503
+
+
+SUMMARY_PATH = os.path.join(CACHE_DIR, "state_summary.json")
+SUMMARY_LOCK = SUMMARY_PATH + ".lock"
+
+
+def _detail_paths(aid: str):
+    h = hashlib.sha256(("detail\x00" + aid).encode("utf-8")).hexdigest()
+    p = os.path.join(CACHE_DIR, f"state_detail_{h}.json")
+    return p, p + ".lock"
+
+
+def _etag_for(body: bytes) -> str:
+    return '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+
+
+def _state_response(snap: dict, status: int):
+    if status != 200:
+        return jsonify(snap), status
+    body = json.dumps(snap, separators=(",", ":"), sort_keys=True)
+    etag = _etag_for(body.encode("utf-8"))
+    if request.headers.get("If-None-Match") == etag:
+        resp = app.response_class(status=304)
+    else:
+        resp = app.response_class(body, mimetype="application/json")
+    resp.headers["ETag"] = etag
+    resp.headers["Cache-Control"] = "public, max-age=5, stale-while-revalidate=30"
+    return resp
+
+
+@app.get("/state/summary")
+def state_summary():
+    snap, status = _refresh_cache(
+        SUMMARY_PATH, SUMMARY_LOCK, STATE_TTL, _fetch_summary_upstream,
+        cold_timeout=STATE_TTL + 25)
+    return _state_response(snap, status)
+
+
+@app.get("/state/assertion/<aid>")
+def state_assertion(aid):
+    path, lock_path = _detail_paths(aid)
+    snap, status = _refresh_cache(
+        path, lock_path, DETAIL_TTL, lambda: _fetch_detail_upstream(aid),
+        cold_timeout=DETAIL_TTL + 20)
+    return _state_response(snap, status)
 
 
 @app.get("/health")

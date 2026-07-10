@@ -23,6 +23,11 @@ export const DEFAULT_CONFIG = {
   chainIdHex: "0x107d",
   explorerBase: "https://explorer-bradbury.genlayer.com",
   proxyHealthUrl: "https://sworn.onrender.com/health",
+  // Read Architecture v2 (see docs/FRONTEND.md): the proxy is the single
+  // upstream reader for every visitor's browser combined -- a performance
+  // layer over public chain state, not a truth layer. Reads try this first
+  // and fall back to direct gen_call automatically if it's cold/down.
+  proxyBaseUrl: "https://sworn.onrender.com",
   // GenLayer consensus-layer constants (chain-fixed, not deploy-specific).
   // A write is NOT sent to the IC directly — it is wrapped in the consensus
   // contract's addTransaction(sender, recipient, numValidators, maxRotations,
@@ -291,6 +296,108 @@ export async function listByStatuses(statuses, opts) {
 export async function getBalance(addr) {
   const hex = await rpc("eth_getBalance", [addr, "latest"]);
   return BigInt(hex);
+}
+
+// ------------------------------------------------ CACHED STATE (proxy) ----
+// Read Architecture v2: the Render proxy is the single upstream reader for
+// every visitor's browser combined (O(1) upstream load instead of
+// O(visitors x assertions)). Reads try the proxy's cache first; on any
+// failure (cold start, 503, network) they fall back to the direct gen_call
+// path above automatically -- same shape either way, so callers don't branch.
+// The cache is a performance layer, never a truth layer: writes never touch
+// it, and verifyOnChain() re-reads straight from the chain, bypassing it.
+const _stateEtag = {};   // cache key -> last ETag seen
+const _stateBody = {};   // cache key -> last parsed body for that ETag (304 reuse)
+const _stateInflight = {}; // cache key -> in-flight promise (coalesce concurrent callers)
+let _proxyWarned = false;
+
+async function _fetchState(path, key) {
+  const url = CONFIG.proxyBaseUrl + path;
+  const headers = {};
+  if (_stateEtag[key]) headers["If-None-Match"] = _stateEtag[key];
+  const res = await fetch(url, { method: "GET", headers });
+  if (res.status === 304 && _stateBody[key]) return _stateBody[key];
+  if (!res.ok) throw new Error("proxy state http " + res.status);
+  const body = await res.json();
+  const etag = res.headers.get("ETag");
+  if (etag) { _stateEtag[key] = etag; _stateBody[key] = body; }
+  return body;
+}
+
+function _coalesce(key, fn) {
+  if (_stateInflight[key]) return _stateInflight[key];
+  const p = fn().finally(() => { delete _stateInflight[key]; });
+  _stateInflight[key] = p;
+  return p;
+}
+
+/** {params, assertions, fetched_at, source: "proxy"|"direct"}. Tries the
+ * proxy's joined /state/summary (one request, no browser-side N+1); falls
+ * back to the direct params+list+batch path used before Read Architecture v2. */
+export function getStateSummary() {
+  return _coalesce("summary", async () => {
+    try {
+      const snap = await _fetchState("/state/summary", "summary");
+      return { ...snap, source: "proxy" };
+    } catch (e) {
+      if (!_proxyWarned) { console.warn("sworn-client: proxy read unavailable, falling back to direct RPC", e); _proxyWarned = true; }
+      const params = await getParams();
+      const ids = await listAssertions("");
+      const assertions = ids.length ? await getAssertionsBatch(ids) : [];
+      return { params, assertions, fetched_at: Date.now() / 1000, source: "direct" };
+    }
+  });
+}
+
+/** {assertion, dispute_summary, read_truth, fetched_at, source}. Same
+ * try-proxy-then-fall-back shape as getStateSummary, keyed per assertion id. */
+export function getStateAssertion(id) {
+  return _coalesce("detail:" + id, async () => {
+    try {
+      const snap = await _fetchState("/state/assertion/" + id, "detail:" + id);
+      return { ...snap, source: "proxy" };
+    } catch (e) {
+      if (!_proxyWarned) { console.warn("sworn-client: proxy read unavailable, falling back to direct RPC", e); _proxyWarned = true; }
+      const [assertion, dispute_summary, read_truth] = await Promise.all([
+        getAssertion(id), getDisputeSummary(id), readTruth(id),
+      ]);
+      return { assertion, dispute_summary, read_truth, fetched_at: Date.now() / 1000, source: "direct" };
+    }
+  });
+}
+
+/** The trustlessness affordance made visible: re-read one assertion straight
+ * from the chain, bypassing the proxy cache entirely, so a user can confirm
+ * the cached view matches what the chain itself says right now. */
+export async function verifyOnChain(id) {
+  const [assertion, read_truth] = await Promise.all([getAssertion(id), readTruth(id)]);
+  return { assertion, read_truth, verified_at: Date.now() / 1000 };
+}
+
+// -------------------------------------------------- polling scheduler ----
+// Recursive setTimeout (not setInterval): jittered base interval so many
+// open tabs don't all poll in lockstep, exponential backoff on failure
+// (2s -> 4s -> 8s .. capped 60s), reset to the base interval on success.
+function _jitter(ms) {
+  const delta = ms * 0.2;
+  return Math.round(ms - delta + Math.random() * 2 * delta);
+}
+export function createPoller(fn, baseMs) {
+  let stopped = false, timer = null, backoffStep = 0;
+  function schedule(ms) { if (!stopped) timer = setTimeout(tick, ms); }
+  async function tick() {
+    if (stopped) return;
+    try {
+      await fn();
+      backoffStep = 0;
+      schedule(_jitter(baseMs));
+    } catch (e) {
+      backoffStep += 1;
+      schedule(Math.min(60000, 2000 * 2 ** (backoffStep - 1)));
+    }
+  }
+  schedule(_jitter(baseMs));
+  return () => { stopped = true; if (timer) clearTimeout(timer); };
 }
 
 // ------------------------------------------------------------ TX STATUS ----

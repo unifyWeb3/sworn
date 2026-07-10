@@ -58,6 +58,20 @@ around, not an afterthought.
   `read_truth()` and correctly refuses to release on anything but a confirmed `TRUE` —
   proven live both ways (`RELEASED` for a TRUE claim, `REFUNDED` for a FALSE one).
 
+## Reads at scale — one cache, not one reader per visitor
+
+The public Bradbury RPC is a shared resource across every developer on the testnet. A naive
+frontend where each visitor's browser independently polls the chain doesn't scale with traffic —
+GenLayer's own team flagged this after early rate-limit reports. `proxy/app.py` (already deployed
+for the ONCHAIN_METRIC `eth_call` proxy) now also serves `GET /state/summary` and
+`GET /state/assertion/<id>`: a cached, single-upstream-reader tier with `ETag`/stale-while-
+revalidate semantics, so any number of browsers share one small, flat read rate instead of each
+adding their own load. **This is a performance layer over public chain state, not a truth
+layer** — writes never touch it, `frontend/sworn-client.js` falls back to a direct `gen_call`
+automatically if the cache is cold or down, and the assertion detail page has a one-click
+"verify on chain" action that re-reads straight from the chain, bypassing the cache entirely.
+Full mechanics: [`proxy/README.md`](proxy/README.md#read-architecture-v2--shared-rpc-friendly-cached-reads).
+
 ## The finalization curve — measured, not asserted, and honestly framed
 
 `scripts/finrate.py` runs a 15-item graded-difficulty corpus (decisive / medium /
@@ -126,9 +140,9 @@ docs/
   FINALIZATION_RATE.md  measured live finalization curve, honestly framed
   BUILD.md              build-on-SWORN: the read_truth() interface + escrow pattern
 proxy/
-  app.py            deterministic independent-search proxy (Flask, deployed to Render)
+  app.py            search proxy + eth_call proxy + cached /state/* read tier (Flask, on Render)
   search_proxy.md   design spec -- why determinism-per-round matters
-  README.md         deploy + verify steps
+  README.md         deploy + verify steps, incl. Read Architecture v2
 frontend/README.md             Phase-5 routes
 GATEZERO_RUNBOOK.md             exact run steps + results template
 ```

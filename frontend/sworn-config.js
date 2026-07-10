@@ -6,5 +6,6 @@ export const SWORN_CONFIG = {
   "chainId": 4221,
   "chainIdHex": "0x107d",
   "explorerBase": "https://explorer-bradbury.genlayer.com",
-  "proxyHealthUrl": "https://sworn.onrender.com/health"
+  "proxyHealthUrl": "https://sworn.onrender.com/health",
+  "proxyBaseUrl": "https://sworn.onrender.com"
 };

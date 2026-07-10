@@ -132,6 +132,10 @@
             <x-import component-from-global-scope="SGen_a65e11.Button" variant="primary" on-click="{{ openSwear }}" hint-size="150px,40px">Swear a statement</x-import>
           </div>
 
+          <sc-if value="{{ showAsOf }}" hint-placeholder-val="{{ FALSE }}">
+            <div style="font-size:11.5px;color:var(--text-faint);margin:-14px 0 16px">as of {{ asOfLabel }}</div>
+          </sc-if>
+
           <div class="grid4" style="margin-bottom:22px">
             <sc-for list="{{ metrics }}" as="m" hint-placeholder-count="4">
               <div style="padding:20px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card)">
@@ -202,6 +206,9 @@
           </div>
 
           <!-- data state -->
+          <sc-if value="{{ showAsOf }}" hint-placeholder-val="{{ FALSE }}">
+            <div style="font-size:11.5px;color:var(--text-faint);margin-bottom:10px">as of {{ asOfLabel }}</div>
+          </sc-if>
           <sc-if value="{{ isStale }}" hint-placeholder-val="{{ FALSE }}">
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding:8px 12px;border:1px solid var(--ochre-100);border-radius:8px;background:var(--ochre-50);font-size:12.5px;color:var(--ochre-600)">
               <i data-lucide="wifi-off" style="width:14px;height:14px"></i>
@@ -259,6 +266,12 @@
             <button onClick="{{ goAssertions }}" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-family:var(--font-sans);font-size:13px;display:flex;align-items:center;gap:5px" style-hover="color:var(--text-primary)"><i data-lucide="arrow-left" style="width:14px;height:14px"></i>Assertions</button>
             <span style="color:var(--ink-300)">/</span>
             <span style="font-family:var(--font-mono);color:var(--text-secondary)">{{ detail.a.id }}</span>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--text-faint);margin:-12px 0 14px">
+            <sc-if value="{{ showAsOf }}" hint-placeholder-val="{{ FALSE }}"><span>as of {{ asOfLabel }}</span></sc-if>
+            <button onClick="{{ doVerifyOnChain }}" style="background:none;border:none;cursor:pointer;padding:0;color:var(--clay-600);text-decoration:underline;font-family:var(--font-sans);font-size:11.5px">verify on chain</button>
+            <sc-if value="{{ verifyLabel }}" hint-placeholder-val="{{ FALSE }}"><span style="color:{{ verifyColor }}">{{ verifyLabel }}</span></sc-if>
           </div>
 
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:20px">
@@ -679,6 +692,9 @@ class Component extends DCLogic {
     txlog: [],                // local journal of this session's writes
     notifications: [],        // client-side: your assertions that got challenged
     stale: false,             // last refresh failed but we're showing cached data
+    summaryFetchedAt: null,   // fetched_at from getStateSummary() -- honest staleness
+    summarySource: null,      // "proxy" | "direct" -- which path served the last read
+    verify: null,             // {checking, match, diff} -- "verify on chain" result
   };
 
   // -------------------------------------------------------------- lifecycle
@@ -748,14 +764,18 @@ class Component extends DCLogic {
   async hydrate() {
     if (!this.C) { this.setState({ listState: "error" }); return; }
     try {
-      const params = await this.C.getParams();
-      const ids = await this.C.listAssertions("");
-      const records = ids.length ? await this.C.getAssertionsBatch(ids) : [];
-      records.sort((a, b) => Number(b.created_ts) - Number(a.created_ts));
+      // Read Architecture v2: one joined request (proxy cache, falls back to
+      // the old direct params+list+batch path internally) instead of the
+      // browser doing its own N+1 -- see docs/FRONTEND.md.
+      const { params, assertions, fetched_at, source } = await this.C.getStateSummary();
+      const records = [...assertions].sort((a, b) => Number(b.created_ts) - Number(a.created_ts));
       this.detectChallenges(this.state.records, records);
-      this.setState({ params, records, listState: records.length ? "data" : "empty", stale: false });
+      this.setState({
+        params, records, listState: records.length ? "data" : "empty", stale: false,
+        summaryFetchedAt: fetched_at, summarySource: source,
+      });
     } catch (e) {
-      console.error("hydrate failed (after retries)", e);
+      console.error("hydrate failed (proxy + direct fallback both failed)", e);
       // A transient failure must not blank the page: if a prior read succeeded,
       // keep showing it and mark it "may be stale"; only hard-error with no cache.
       if ((this.state.records || []).length) this.setState({ stale: true });
@@ -783,13 +803,31 @@ class Component extends DCLogic {
   async refreshDetail(id) {
     if (!this.C || !id) return;
     try {
-      const [rec, summary, truth] = await Promise.all([
-        this.C.getAssertion(id).catch(() => null),
-        this.C.getDisputeSummary(id).catch(() => null),
-        this.C.readTruth(id).catch(() => null),
-      ]);
-      this.setState({ detailRec: rec, detailSummary: summary, detailTruth: truth });
-    } catch (e) { console.error("detail refresh failed", e); }
+      const { assertion, dispute_summary, read_truth, fetched_at, source } = await this.C.getStateAssertion(id);
+      this.setState({
+        detailRec: assertion, detailSummary: dispute_summary, detailTruth: read_truth,
+        summaryFetchedAt: fetched_at, summarySource: source,
+      });
+    } catch (e) { console.error("detail refresh failed (proxy + direct fallback both failed)", e); }
+  }
+  // "Verify on chain": bypass the proxy cache entirely and re-read straight from
+  // the chain for this one assertion, then compare against what's on screen --
+  // the trustlessness story made visible (spec sec 4).
+  async doVerifyOnChain() {
+    const id = this.state.detailId;
+    if (!this.C || !id) return;
+    this.setState({ verify: { checking: true, match: null, diff: null } });
+    try {
+      const live = await this.C.verifyOnChain(id);
+      const cached = this.state.detailRec || {};
+      const diffs = [];
+      for (const k of ["status", "label", "payout_asserter", "payout_challenger"]) {
+        if (String(cached[k]) !== String(live.assertion[k])) diffs.push(k);
+      }
+      this.setState({ verify: { checking: false, match: diffs.length === 0, diff: diffs } });
+    } catch (e) {
+      this.setState({ verify: { checking: false, match: null, diff: null, error: this.C.mapError(e.message) } });
+    }
   }
   async refreshBalance() {
     if (!this.C || !this.state.account) return;
@@ -797,23 +835,27 @@ class Component extends DCLogic {
   }
 
   // -------------------------------------------------------------- polling
+  // createPoller (sworn-client.js) uses recursive setTimeout, not setInterval:
+  // each interval is jittered +-20% (so many open tabs don't poll in lockstep)
+  // and backs off exponentially (2s -> 4s -> 8s, capped 60s) on failure,
+  // resetting to the base interval on the next success.
   startRoutePolling(route) {
     this.stopAllPolling();
     if (document.hidden) return;
     if (route === "dashboard" || route === "assertions" || route === "activity") {
-      this._pollers.list = setInterval(() => this.hydrate(), 20000);
+      this._pollers.list = this.C.createPoller(() => this.hydrate(), 20000);
     } else if (route === "detail") {
-      this._pollers.detail = setInterval(() => {
-        this.refreshDetail(this.state.detailId);
+      this._pollers.detail = this.C.createPoller(async () => {
+        await this.refreshDetail(this.state.detailId);
         if (this.state.detailRec && this.isSettled(this.state.detailRec)) this.stopPolling("detail");
       }, 5000);
     } else if (route === "wallet") {
-      this._pollers.list = setInterval(() => this.hydrate(), 30000);
-      this._pollers.bal = setInterval(() => this.refreshBalance(), 30000);
+      this._pollers.list = this.C.createPoller(() => this.hydrate(), 30000);
+      this._pollers.bal = this.C.createPoller(() => this.refreshBalance(), 30000);
     }
   }
-  stopPolling(k) { if (this._pollers[k]) { clearInterval(this._pollers[k]); delete this._pollers[k]; } }
-  stopAllPolling() { for (const k in this._pollers) clearInterval(this._pollers[k]); this._pollers = {}; }
+  stopPolling(k) { if (this._pollers[k]) { this._pollers[k](); delete this._pollers[k]; } }
+  stopAllPolling() { for (const k in this._pollers) this._pollers[k](); this._pollers = {}; }
 
   // -------------------------------------------------------------- nav
   go(route) {
@@ -839,7 +881,7 @@ class Component extends DCLogic {
     this.openAssertion(latest.id);
   }
   openAssertion(id) {
-    this.setState({ route: "detail", detailId: id, detailRec: null, detailSummary: null, detailTruth: null });
+    this.setState({ route: "detail", detailId: id, detailRec: null, detailSummary: null, detailTruth: null, verify: null });
     const m = document.querySelector("main"); if (m) m.scrollTop = 0;
     this.refreshDetail(id);
     this.startRoutePolling("detail");
@@ -1339,6 +1381,11 @@ class Component extends DCLogic {
       tabEmptyMsg: S.tab === "open" ? "No open disputes right now." : S.tab === "settled" ? "Nothing settled yet." : "No assertions yet.",
       tabEmptyHint: S.tab === "open" ? (settledRecs.length ? "There are settled assertions — switch to the Settled tab." : "Swear a statement to post the first one under bond.") : "Swear a statement to get started.",
       isStale: S.stale === true,
+      showAsOf: !!S.summaryFetchedAt && (S.listState === "data" || route === "detail"),
+      asOfLabel: S.summaryFetchedAt ? this.relTime(S.summaryFetchedAt) : "",
+      doVerifyOnChain: () => this.doVerifyOnChain(),
+      verifyLabel: !S.verify ? "" : S.verify.checking ? "checking…" : S.verify.error ? "check failed" : S.verify.match ? "matches cached state ✓" : "differs — " + (S.verify.diff || []).join(", "),
+      verifyColor: !S.verify ? "" : S.verify.checking ? "var(--text-faint)" : (S.verify.match ? "var(--pine-600)" : "var(--brick-600)"),
       showData: S.listState === "data",
       showLoading: S.listState === "loading",
       showEmpty: S.listState === "empty",

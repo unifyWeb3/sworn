@@ -20,6 +20,7 @@ config = {
     "chainIdHex": "0x107d",
     "explorerBase": "https://explorer-bradbury.genlayer.com",
     "proxyHealthUrl": "https://sworn.onrender.com/health",
+    "proxyBaseUrl": "https://sworn.onrender.com",
 }
 
 OUT.write_text(

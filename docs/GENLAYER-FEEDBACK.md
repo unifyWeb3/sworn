@@ -165,3 +165,25 @@ Running log of GenVM / SDK / testnet quirks hit while building SWORN, and the wo
   also caught a `LEADER_TIMEOUT` on `claim_bond()` itself mid-proof (transient, fixed by
   retrying the call — the relay step now refuses to run unless `claim_bond` durably succeeded
   first, to avoid ever relaying against an unrecorded claim).
+
+## Phase 5 (frontend) — Read Architecture v2
+
+- **Founder guidance, taken seriously:** after early RPC-flakiness reports from the browser
+  console, GenLayer raised the public Bradbury RPC's rate limit — but the accompanying feedback
+  was architectural, not just "call less": *"you need to think about a different architecture —
+  the RPC is a shared resource and we need to make sure all developers can access it reliably."*
+  The frontend's original design made every visitor's browser an independent chain reader
+  (`O(visitors x assertions)` upstream load) — that fails the shared-resource test by
+  construction, no matter how generous the rate limit. Fix: `proxy/app.py` (already deployed for
+  the ONCHAIN_METRIC `eth_call` proxy) grew a cached `/state/summary` + `/state/assertion/<id>`
+  tier that is the *single* upstream reader for the whole console; every browser reads that cache
+  instead. Upstream load is now O(1) — flat regardless of visitor count. See
+  [`proxy/README.md`](../proxy/README.md#read-architecture-v2--shared-rpc-friendly-cached-reads).
+- **`rpc-bradbury.genlayer.com` sits behind Cloudflare, which bot-challenges the default
+  `python-requests` User-Agent.** Server-side reads from the proxy got a `403` with a "Just a
+  moment…" HTML challenge page instead of JSON — not a rate limit, a UA fingerprint block. Same
+  class of issue as the DDG-blocking-datacenter-egress-IPs note in Phase 2, different vendor. A
+  real-browser `User-Agent` header on the proxy's upstream `gen_call` requests fixed it
+  immediately (browsers hitting the RPC directly were never affected — a real browser's own UA
+  already passes). Confirmed live: local proxy instance served genuine chain data end-to-end
+  through `frontend/sworn-client.js`'s proxy-read path before this was ever deployed to Render.
