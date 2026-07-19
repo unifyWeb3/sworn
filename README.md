@@ -13,6 +13,18 @@ see [`docs/BUILD.md`](docs/BUILD.md).
 trusted resolver** — an off-chain server doing this is the captured-oracle problem
 SWORN exists to kill.
 
+## Repository Status
+
+**Builder Program Submission**
+- Git tag: `submission-v1`
+
+**Active Development**
+- Branch: `v2`
+
+`submission-v1` is the immutable snapshot submitted for review — reviewers
+should evaluate the repository at that tag. Ongoing development continues on
+the `v2` branch and does not alter the submitted snapshot.
+
 ## How it settles
 
 ```
