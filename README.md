@@ -10,12 +10,12 @@ validator consensus with skin in the game.**
 [![Live App](https://img.shields.io/badge/Live_App-swornic.vercel.app-1f6feb?style=flat-square)](https://swornic.vercel.app/)
 [![Demo Video](https://img.shields.io/badge/Demo_Video-YouTube-ff0000?style=flat-square)](https://youtu.be/iMwNheI6koc)
 [![Launch Thread](https://img.shields.io/badge/Launch_Thread-X-000000?style=flat-square)](https://x.com/i/status/2075976433655075091)
-[![Contract](https://img.shields.io/badge/Contract-0x8666...F3Cd-c49646?style=flat-square)](https://explorer-bradbury.genlayer.com/contract/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)
+[![Contract](https://img.shields.io/badge/Contract-0x8666...F3Cd-c49646?style=flat-square)](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)
 [![Chain](https://img.shields.io/badge/Chain-Bradbury_4221-6e7681?style=flat-square)](https://explorer-bradbury.genlayer.com)
 
 **[Live App](https://swornic.vercel.app/)** · **[Demo Video](https://youtu.be/iMwNheI6koc)** ·
 **[Launch Thread](https://x.com/i/status/2075976433655075091)** ·
-**[Contract on Bradbury](https://explorer-bradbury.genlayer.com/contract/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)** ·
+**[Contract on Bradbury](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)** ·
 **[Search / RPC Proxy](https://sworn.onrender.com)** · Chain: **Bradbury 4221**
 
 ---
@@ -384,7 +384,7 @@ python scripts/sworn_smoke.py params
 Deploy target: **Bradbury (chain 4221)**. Runner:
 `py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6`.
 Pinned SWORN address:
-[`0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd`](https://explorer-bradbury.genlayer.com/contract/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)
+[`0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd`](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)
 (see [`deploy/sworn.deployment.json`](deploy/sworn.deployment.json); rotates on redeploy —
 `frontend/sworn-config.js` is generated from it and CI hard-fails if the two drift).
 
@@ -403,6 +403,6 @@ submitted snapshot.
 | **Live app** | https://swornic.vercel.app/ |
 | **Demo video** | https://youtu.be/iMwNheI6koc |
 | **Launch thread** | https://x.com/i/status/2075976433655075091 |
-| **Contract (Bradbury 4221)** | [`0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd`](https://explorer-bradbury.genlayer.com/contract/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd) |
+| **Contract (Bradbury 4221)** | [`0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd`](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd) |
 | **Search / RPC proxy** | https://sworn.onrender.com |
 | **Docs index** | [`docs/`](docs/) — [consensus](docs/CONSENSUS_DESIGN.md) · [build](docs/BUILD.md) · [finalization](docs/FINALIZATION_RATE.md) · [runner feedback](docs/GENLAYER-FEEDBACK.md) · [architecture & roadmap](docs/SUBMISSION_SPEC.md) · [frontend](docs/FRONTEND.md) |
