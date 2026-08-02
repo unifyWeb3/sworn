@@ -1,22 +1,35 @@
 #!/usr/bin/env python
-"""Off-chain payout relayer for SWORN (Phase 3 Task 1).
+"""Off-chain payout relayer for SWORN -- the WALLET half of capability-based routing.
 
-contracts/sworn.py's claim_bond() records who is owed what (payout_asserter /
-payout_challenger / payout_claimed) but cannot deliver native GEN itself:
-ContractProxy.emit_transfer(value=...) is confirmed broken/no-op on this pinned
-Bradbury runner for BOTH EOA and contract targets (verified live with a
-throwaway sender/receiver contract pair -- see docs/GENLAYER-FEEDBACK.md).
+SWORN releases custodied GEN on-chain wherever the runner permits it. It cannot
+do that for a wallet: on this pinned Bradbury runner a native transfer to an
+address with no code does not revert and does not pay (full probe matrix and tx
+ids in docs/GENLAYER-FEEDBACK.md, "Phase 6"). Contract-to-contract transfers DO
+work, and those settle inside the claim transaction without this script.
 
-What DOES work: a plain signed L1 transaction (no GenVM contract call at all),
-since GenLayerClient subclasses web3.py's Eth and Bradbury's underlying chain
-is a normal EVM-compatible chain underneath the GenVM consensus layer. This
-relayer reads claimed-but-undelivered payouts and sends real GEN that way,
-from a separately funded relayer wallet (RELAYER_PRIVATE_KEY in .env, falls
-back to ACCOUNT_PRIVATE_KEY if unset).
+So claim_asserter()/claim_challenger()/claim_protocol_fee() route by verified
+recipient capability:
 
-claim_bond()'s payout_claimed=True means "the winner asked for it", not "it
-was paid" -- this script's local delivery ledger (scripts/.relay_state.json,
-gitignored) is its OWN idempotency guard so re-running it never double-pays.
+  ONCHAIN  recipient proved it is a contract -> paid natively, marked *_claimed
+           in the same transaction. This relayer never sees it.
+  RELAYER  everyone else (wallets) -> marked *_pending, NOT claimed. The money
+           stays in custody and this script delivers it.
+
+This script therefore does two things per pending payout: send the real GEN by
+plain signed L1 transaction (which bypasses GenVM entirely -- GenLayerClient
+subclasses web3.py's Eth and Bradbury is EVM-compatible underneath), then call
+confirm_delivery() so the contract records the payout as actually delivered.
+Until that attestation lands, the contract does NOT report the payout as
+claimed -- a claim is never marked complete ahead of the money.
+
+Idempotency is doubled up on purpose: the contract refuses to confirm a payout
+that is not pending, and this script keeps its own local delivery ledger
+(scripts/.relay_state.json, gitignored) so a crash between sending and
+attesting cannot double-pay on the next run.
+
+Relayer wallet: RELAYER_PRIVATE_KEY in .env (falls back to ACCOUNT_PRIVATE_KEY).
+It must be the address registered via set_relayer(), or confirm_delivery() will
+be rejected with [EXPECTED] settlement relayer only.
 
 Usage:
   python scripts/relay_payouts.py             # scan + deliver pending payouts
@@ -56,7 +69,7 @@ def save_state(state: dict) -> None:
 
 
 def send_native(relayer_client, relayer_account, to: str, amount: int) -> str:
-    """Plain signed L1 transfer -- bypasses the broken GenVM emit_transfer entirely."""
+    """Plain signed L1 transfer -- the only way to get GEN into a wallet here."""
     nonce = relayer_client.get_transaction_count(relayer_account.address)
     tx = {
         "from": relayer_account.address,
@@ -90,34 +103,56 @@ def main() -> int:
     paid = 0
     for aid in ids:
         a = raw_read(client, account, A, "get_assertion", [aid])
-        if a["status"] not in RESOLVED_STATUSES or not a["payout_claimed"]:
+        if a["status"] not in RESOLVED_STATUSES:
             continue
 
-        for role, addr_field, amt_field in (
-            ("asserter", "asserter", "payout_asserter"),
-            ("challenger", "challenger", "payout_challenger"),
+        # Only *_pending payouts are ours. A payout that settled on-chain is already
+        # *_claimed and must never be delivered a second time here.
+        for role, addr_field, amt_field, pending_field in (
+            ("asserter", "asserter", "payout_asserter", "asserter_pending"),
+            ("challenger", "challenger", "payout_challenger", "challenger_pending"),
+            ("protocol", "admin", "protocol_fee", "protocol_fee_pending"),
         ):
+            if not a.get(pending_field):
+                continue
             amt = int(a[amt_field])
             if amt <= 0:
                 continue
             key = f"{aid}:{role}"
-            if state.get(key, {}).get("delivered"):
+            if state.get(key, {}).get("confirmed"):
                 continue
 
-            to = a[addr_field]
+            to = a[addr_field] if addr_field in a else params_admin(client, account, A)
             print(f"{'[DRY] ' if dry_run else ''}{aid} {role} -> {to}: {amt/1e18:.6f} GEN")
             if dry_run:
                 continue
 
-            tx_hash = send_native(relayer_client, relayer_account, to, amt)
-            print(f"  delivered, tx {tx_hash}")
-            state[key] = {"delivered": True, "tx": tx_hash, "amount": amt, "to": to}
+            # 1. deliver the real GEN, unless a previous run already did and only the
+            #    on-chain attestation is missing.
+            record = state.get(key, {})
+            tx_hash = record.get("tx")
+            if not tx_hash:
+                tx_hash = send_native(relayer_client, relayer_account, to, amt)
+                state[key] = {"delivered": True, "tx": tx_hash, "amount": amt, "to": to}
+                save_state(state)
+                print(f"  delivered, tx {tx_hash}")
+
+            # 2. attest it on-chain so the contract marks the claim complete.
+            ctx = relayer_client.write_contract(
+                address=A, function_name="confirm_delivery", args=[aid, role, tx_hash])
+            print(f"  confirm_delivery tx {ctx}")
+            state[key]["confirmed"] = True
+            state[key]["confirm_tx"] = str(ctx)
             save_state(state)
             paid += 1
 
     if not dry_run:
-        print(f"\ndelivered {paid} payout(s)")
+        print(f"\ndelivered + attested {paid} payout(s)")
     return 0
+
+
+def params_admin(client, account, A) -> str:
+    return str(raw_read(client, account, A, "params", [])["admin"])
 
 
 if __name__ == "__main__":

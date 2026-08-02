@@ -35,9 +35,16 @@ ERR_TRUTH_NOT_FOUND = "[EXPECTED] no such sworn assertion"
 # "wait, the dispute is still running" apart from "denied / nothing to settle".
 ERR_NOT_YET_RESOLVED = "[EXPECTED] sworn truth not yet resolved"
 ERR_INSUFFICIENT_CUSTODY = "[EXPECTED] custodied balance below escrow amount"
+ERR_NOT_ADMIN = "[EXPECTED] admin only"
+ERR_NOT_RELAYER = "[EXPECTED] settlement relayer only"
+ERR_NOTHING_TO_CONFIRM = "[EXPECTED] no pending delivery to confirm"
+ERR_NOT_A_CONTRACT = "[EXPECTED] caller did not prove it is a contract"
 
 OUTCOME_RELEASED = "RELEASED"
 OUTCOME_REFUNDED = "REFUNDED"
+
+ROUTE_ONCHAIN = "ONCHAIN"
+ROUTE_RELAYER = "RELAYER"
 
 ST_TRUE = "RESOLVED_TRUE"
 ST_FALSE = "RESOLVED_FALSE"
@@ -66,18 +73,50 @@ class Escrow:
     depositor: str          # hex
     beneficiary: str        # hex
     amount: u256
-    settled: bool
-    outcome: str            # "" until settled; RELEASED or REFUNDED
+    settled: bool           # DELIVERED. Only set once the money actually moved.
+    pending: bool           # decided and routed off-chain, awaiting relayer delivery
+    outcome: str            # "" until decided; RELEASED or REFUNDED
+    recipient: str          # who the decision pays; "" until decided
+    delivery_ref: str       # relayer attestation ref (delivering L1 tx hash)
 
 
 class ConsumerEscrow(gl.Contract):
     sworn_addr: Address
+    admin: Address
+    relayer: Address
+    # Same verified-capability registry as SWORN: a native transfer to an address with
+    # no code is a silent no-op on this runner, and capability cannot be probed, so a
+    # recipient must prove it is a contract by calling in from its own code.
+    payout_onchain: TreeMap[str, bool]
     escrows: TreeMap[str, Escrow]
     id_nonce: u256
 
     def __init__(self, sworn_addr: str) -> None:
         self.sworn_addr = Address(sworn_addr)
+        self.admin = gl.message.sender_address
+        self.relayer = gl.message.sender_address
         self.id_nonce = u256(0)
+
+    def _require_admin(self) -> None:
+        if gl.message.sender_address != self.admin:
+            raise gl.vm.UserError(ERR_NOT_ADMIN)
+
+    @gl.public.write
+    def set_relayer(self, addr: str) -> None:
+        self._require_admin()
+        self.relayer = Address(addr)
+
+    @gl.public.write
+    def register_onchain_recipient(self) -> None:
+        """Prove, by call origin, that the caller is a contract and can be paid natively.
+
+        `sender_address != origin_address` only when the call came from inside another
+        contract's execution, which a wallet cannot do. See the identical method on
+        contracts/sworn.py for the full reasoning.
+        """
+        if gl.message.sender_address == gl.message.origin_address:
+            raise gl.vm.UserError(ERR_NOT_A_CONTRACT)
+        self.payout_onchain[gl.message.sender_address.as_hex] = True
 
     @gl.public.write.payable
     def deposit(self, assertion_id: str, beneficiary: str) -> str:
@@ -99,13 +138,21 @@ class ConsumerEscrow(gl.Contract):
         e.outcome = ""
         return eid
 
-    def _pay(self, to_hex: str, amount: int) -> None:
-        """Release `amount` of custodied GEN. The single outbound-value seam here."""
+    def _deliver(self, to_hex: str, amount: int) -> bool:
+        """Deliver `amount` to `to_hex` by its verified route.
+
+        Returns True iff the value left custody in this transaction. False means the
+        payout is routed off-chain and is NOT yet delivered — the caller must record it
+        as pending, never as settled.
+        """
         if amount <= 0:
             raise gl.vm.UserError(ERR_BAD_INPUT)
         if int(self.balance) < amount:
             raise gl.vm.UserError(ERR_INSUFFICIENT_CUSTODY)
+        if not self.payout_onchain.get(to_hex, False):
+            return False
         gl.get_contract_at(Address(to_hex)).emit_transfer(value=u256(amount), on=PAYOUT_ON)
+        return True
 
     @gl.public.write
     def release(self, escrow_id: str) -> None:
@@ -118,7 +165,7 @@ class ConsumerEscrow(gl.Contract):
         e = self.escrows.get(escrow_id)
         if e is None:
             raise gl.vm.UserError(ERR_NOT_FOUND)
-        if e.settled:
+        if e.settled or e.pending:
             raise gl.vm.UserError(ERR_ALREADY_SETTLED)
         try:
             truth = Sworn(self.sworn_addr).view().read_truth(e.assertion_id)
@@ -148,12 +195,30 @@ class ConsumerEscrow(gl.Contract):
             # guess a direction for someone else's money.
             raise gl.vm.UserError(ERR_BAD_TRUTH_SHAPE)
 
-        # Transfer first, mark settled second: a failed transfer reverts the whole
-        # transaction, so the escrow is never marked settled against a payment that
-        # did not happen.
-        self._pay(recipient, int(e.amount))
-        e.settled = True
+        # The verdict is now decided and recorded. Whether the escrow reads as SETTLED
+        # depends on the money actually moving: a natively-deliverable recipient is
+        # paid here and now; anyone else is marked pending until the relayer attests
+        # delivery. `settled` never runs ahead of the payment.
         e.outcome = outcome
+        e.recipient = recipient
+        if self._deliver(recipient, int(e.amount)):
+            e.settled = True
+        else:
+            e.pending = True
+
+    @gl.public.write
+    def confirm_delivery(self, escrow_id: str, ref: str) -> None:
+        """Relayer attestation that a pending off-chain payout actually landed."""
+        if gl.message.sender_address != self.relayer:
+            raise gl.vm.UserError(ERR_NOT_RELAYER)
+        e = self.escrows.get(escrow_id)
+        if e is None:
+            raise gl.vm.UserError(ERR_NOT_FOUND)
+        if not e.pending or e.settled:
+            raise gl.vm.UserError(ERR_NOTHING_TO_CONFIRM)
+        e.pending = False
+        e.settled = True
+        e.delivery_ref = str(ref)[:80]
 
     @gl.public.view
     def get_escrow(self, escrow_id: str) -> dict:
@@ -167,5 +232,10 @@ class ConsumerEscrow(gl.Contract):
             "beneficiary": str(e.beneficiary),
             "amount": str(int(e.amount)),
             "settled": e.settled,
+            "pending": e.pending,
             "outcome": e.outcome,
+            "recipient": e.recipient,
+            "route": (ROUTE_ONCHAIN if self.payout_onchain.get(e.recipient, False)
+                      else ROUTE_RELAYER) if e.recipient else "",
+            "delivery_ref": e.delivery_ref,
         }

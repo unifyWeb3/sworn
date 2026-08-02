@@ -91,6 +91,27 @@ tx ids in `docs/GENLAYER-FEEDBACK.md`, "Phase 6"), will bite you if you build he
    need an off-chain delivery step. Design for that now rather than discovering it at
    settlement time.
 
+### Copy this: route delivery, and don't mark settled before it lands
+
+Both SWORN and this escrow route each payout by the recipient's *verified* capability,
+and keep "decided" separate from "delivered":
+
+- a recipient that proved it is a contract is paid natively, and the escrow is marked
+  `settled` in the same transaction;
+- anyone else is marked `pending` — the verdict and recipient are recorded, custody is
+  untouched, and `settled` only becomes true when the relayer attests the delivering L1
+  transaction hash through `confirm_delivery()`.
+
+Capability is proved by call origin: `register_onchain_recipient()` requires
+`sender_address != origin_address`, which only an internal call satisfies, so a wallet
+cannot talk itself onto a route that would silently swallow its own payout. You cannot
+substitute a probe here — a cross-contract call to a code-less address is an uncatchable
+trap that reverts your whole transaction, and a balance read succeeds for both kinds of
+address.
+
+If you take one thing from this example, take that split: **a state flag that means
+"paid" must never be set by a code path that only *attempted* to pay.**
+
 ## Live verification (`scripts/consumer_smoke.py`)
 
 ```bash

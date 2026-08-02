@@ -214,7 +214,14 @@ class Chain:
     def message(self):
         return self._stack[-1] if self._stack else {
             "sender_address": Address(ZERO_ADDR), "value": u256(0),
+            "origin_address": Address(ZERO_ADDR),
             "contract_address": Address(ZERO_ADDR)}
+
+    def _origin(self, sender):
+        """origin_address is the EOA that signed the transaction: it is set by the
+        outermost frame and inherited unchanged by every nested call. That is what
+        makes `sender != origin` a proof the caller is a contract."""
+        return self._stack[0]["origin_address"] if self._stack else Address(sender)
 
     def call(self, contract: "Contract", method: str, *args, sender=None, value: int = 0):
         """Invoke a public method with GenVM-like atomicity.
@@ -237,6 +244,7 @@ class Chain:
             self.debit(sender, value)
             self.credit(contract.address, value)
         self._stack.append({"sender_address": sender, "value": u256(value),
+                            "origin_address": self._origin(sender),
                             "contract_address": contract.address})
         try:
             return fn(contract, *args)
@@ -294,6 +302,7 @@ class _Proxy:
         target = CHAIN.contracts.get(_hex(self.address))
         if target is not None and hasattr(target, "__receive__"):
             CHAIN._stack.append({"sender_address": Address(src), "value": u256(amount),
+                                 "origin_address": CHAIN._origin(src),
                                  "contract_address": self.address})
             try:
                 target.__receive__()
@@ -390,6 +399,7 @@ def deploy(cls, *args, deployer=None, value: int = 0, chain: Chain | None = None
     ch.contracts[_hex(obj._gl_address)] = obj
     deployer = Address(deployer) if deployer is not None else ch.new_address("dep")
     ch._stack.append({"sender_address": deployer, "value": u256(value),
+                      "origin_address": ch._origin(deployer),
                       "contract_address": obj._gl_address})
     try:
         cls.__init__(obj, *args)
@@ -440,6 +450,10 @@ class _MessageProxy:
     @property
     def value(self):
         return CHAIN.message["value"]
+
+    @property
+    def origin_address(self):
+        return CHAIN.message["origin_address"]
 
     @property
     def contract_address(self):

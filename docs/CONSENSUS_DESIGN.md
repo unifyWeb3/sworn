@@ -146,13 +146,42 @@ halves of that sentence are load-bearing, and both were established by direct pr
 
 So on the pinned Bradbury runner a contract *can* release custodied GEN on-chain, but
 only to another **contract**. There is no working path from a GenVM contract's balance
-to an ordinary wallet: `emit_transfer` to an EOA does not revert and does not pay.
-Since SWORN's asserters and challengers are wallets, on-chain release cannot by itself
-complete a bond payout today. This is a runner limitation, not a contract design
-choice, and the corrected diagnosis matters — the earlier conclusion recorded in this
-repo, that `emit_transfer` was a universal no-op, was wrong. It is the *default
-delivery stage* (`on='finalized'`, against a finalization Bradbury does not reliably
-reach) that silently swallows transfers, plus a genuine EOA gap.
+to an ordinary wallet: `emit_transfer` to an EOA does not revert and does not pay. The
+corrected diagnosis matters — the earlier conclusion recorded in this repo, that
+`emit_transfer` was a universal no-op, was wrong. It is the *default delivery stage*
+(`on='finalized'`, against a finalization Bradbury does not reliably reach) that
+silently swallows transfers, plus a genuine EOA gap.
+
+### Capability-based routing
+
+Settlement therefore routes each payout by the recipient's **verified** delivery
+capability, and never marks a claim complete until the selected mechanism has actually
+succeeded:
+
+| recipient | route | claim marks | delivery |
+|---|---|---|---|
+| proved it is a contract | `ONCHAIN` | `*_claimed` | native transfer out of custody, same transaction |
+| everything else (wallets) | `RELAYER` | `*_pending` | `scripts/relay_payouts.py` sends the GEN, then attests via `confirm_delivery()`, which sets `*_claimed` |
+
+`*_pending` is the load-bearing state: it means *claimed but not yet delivered*. It
+blocks a second claim (so a pending delivery is never a second claiming opportunity)
+without asserting that money moved. Custody is not debited on the relayer route — the
+GEN stays in the contract until an attested delivery, and `protocol_fees` likewise
+still reads as owed until the fee actually lands.
+
+**Capability is proved, not declared.** `register_onchain_recipient()` accepts a caller
+only when `sender_address != origin_address`. `origin_address` is the wallet that
+signed the transaction; the two differ only for an internal call, which a wallet cannot
+make. So any address that registers has demonstrably executed code. A wallet calling it
+directly is rejected — it must not be able to route its own payout into a transfer this
+runner would silently swallow. Admin can *revoke* a registration but never *grant* one,
+since only the address itself can supply the proof.
+
+This indirection exists because capability **cannot be probed**: a cross-contract call
+to an address with no code is an uncatchable trap that reverts the whole transaction
+(see `docs/GENLAYER-FEEDBACK.md`, "Phase 6b"), and a balance read succeeds for wallets
+and contracts alike, so it discriminates nothing. Registration by proven call origin is
+the only capability evidence this runner affords.
 
 ## Determinism sandwich
 

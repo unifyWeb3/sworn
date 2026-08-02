@@ -870,6 +870,30 @@ class Component extends DCLogic {
   isOpen(r) { return r.status === "PENDING" || r.status === "CHALLENGED" || r.status === "RESOLVING"; }
   isSettled(r) { return r.status && r.status.startsWith("RESOLVED_"); }
 
+  // Claims are now per-recipient, so "has the connected wallet's own side been dealt
+  // with?" is the question -- not the assertion-wide payout_claimed flag. A payout
+  // that is *_pending has been claimed but not yet delivered (it is routed to the
+  // off-chain relayer, because a native transfer to a wallet is a no-op on this
+  // runner -- see docs/GENLAYER-FEEDBACK.md), so it must not offer "claim" again.
+  callerSettled(r) {
+    const me = (this.state.account || "").toLowerCase();
+    if (!me) return false;
+    if (me === String(r.asserter || "").toLowerCase()) {
+      return Boolean(r.asserter_claimed) || Boolean(r.asserter_pending);
+    }
+    if (me === String(r.challenger || "").toLowerCase()) {
+      return Boolean(r.challenger_claimed) || Boolean(r.challenger_pending);
+    }
+    return true;                       // not a party: nothing to claim
+  }
+
+  callerAwaitingDelivery(r) {
+    const me = (this.state.account || "").toLowerCase();
+    if (me === String(r.asserter || "").toLowerCase()) return Boolean(r.asserter_pending);
+    if (me === String(r.challenger || "").toLowerCase()) return Boolean(r.challenger_pending);
+    return false;
+  }
+
   // -------------------------------------------------------------- hydration
   async hydrate() {
     if (!this.C) { this.setState({ listState: "error" }); return; }
@@ -1370,7 +1394,7 @@ class Component extends DCLogic {
       const isAsserter = r.asserter.toLowerCase() === me;
       const myStake = BigInt(isAsserter ? r.bond : (r.challenger_bond || 0));
       if (this.isOpen(r)) { bondedWei += myStake; atRiskWei += myStake; }
-      if (this.isSettled(r) && !r.payout_claimed) {
+      if (this.isSettled(r) && !this.callerSettled(r)) {
         const owed = BigInt(isAsserter ? r.payout_asserter : r.payout_challenger);
         if (owed > 0n) claimableWei += owed;
       }
@@ -1380,7 +1404,7 @@ class Component extends DCLogic {
       bonded: this.gen3(bondedWei), claimable: this.gen3(claimableWei),
       bonds: myBonds.map((r) => {
         const isAsserter = r.asserter.toLowerCase() === me;
-        const owed = this.isSettled(r) && !r.payout_claimed ? BigInt(isAsserter ? r.payout_asserter : r.payout_challenger) : 0n;
+        const owed = this.isSettled(r) && !this.callerSettled(r) ? BigInt(isAsserter ? r.payout_asserter : r.payout_challenger) : 0n;
         return {
           id: this.short(r.id), fullId: r.id, statement: r.statement.length > 52 ? r.statement.slice(0, 52) + "…" : r.statement,
           bond: this.gen(isAsserter ? r.bond : r.challenger_bond),

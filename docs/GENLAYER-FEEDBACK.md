@@ -257,3 +257,47 @@ nothing to the winner, which is precisely the defect under review. The two facts
 reporting upstream: (a) `on='finalized'` failing silently rather than reverting is a
 very expensive default given Bradbury's finalization behaviour, and (b) contract→EOA
 value transfer appears unsupported on this runner with no error surfaced either way.
+
+## Phase 6b — can a contract *verify* a recipient's delivery capability? (No)
+
+Given Phase 6, settlement has to route: pay natively where that works, hand off to a
+relayer where it does not. That needs the contract to tell "there is code at this
+address" from "this is a wallet". There is no `extcodesize` in this SDK, so the
+candidate signals were probed directly with a throwaway contract
+(`0x034fec2ff76D39F72E69f2854B50a073de9b717D`), one signal per transaction.
+
+The first attempt put all three signals in one method and came back with an **empty
+log for both target types** — which was itself the finding: at least one signal raised
+something uncatchable, reverting the transaction and rolling back the log entries the
+earlier signals had already written. Hence one-signal-per-transaction, plus a `ctrl()`
+control that only appends, to distinguish "reverted" from "contract is broken".
+
+| signal | contract target | EOA target |
+|---|---|---|
+| `ctrl()` control | persists | persists |
+| `view().stats()` cross-call | **OK** — returned the real struct | **no log entry: transaction REVERTED** |
+| `view()."#get-schema"` | reverted | — |
+| `.balance` read | OK | OK (`2004123873764195400`) |
+
+**Conclusions.**
+
+1. A cross-contract call to an address with no code does not raise catchably — it traps
+   and reverts the entire transaction. `try/except` around it does not help. So it can
+   be used to *abort* a settlement but never to *route* one.
+2. `.balance` works for wallets and contracts alike and discriminates nothing.
+3. The `#get-schema` special method is not reachable through the proxy's `view()` path
+   from inside a contract.
+
+So capability cannot be established by inspection. SWORN instead establishes it by
+**call origin**: `register_onchain_recipient()` accepts a caller only when
+`gl.message.sender_address != gl.message.origin_address`. `origin_address` is the EOA
+that signed the transaction, so the two differ only for an internal call — something a
+wallet cannot originate. Any address that reaches that line has demonstrably executed
+code, which is exactly the property that makes a native transfer to it land. A wallet
+calling it directly is refused, so it cannot route its own payout into a silent no-op.
+
+**Worth raising upstream:** a cheap, catchable capability check (an `extcodesize`
+equivalent, or making a call to a code-less address a catchable `UserError` rather than
+a trap) would remove the need for a registry entirely. As it stands, any contract that
+pays out has to either restrict itself to pre-registered recipients or risk marking a
+payout settled that silently never happened.

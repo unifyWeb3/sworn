@@ -28,7 +28,7 @@ def _err(excinfo):
 # --------------------------------------------------------------------------- #
 #  the happy path: each recipient is paid, exactly once                        #
 # --------------------------------------------------------------------------- #
-def test_claim_asserter_once(chain, sworn, actors):
+def test_claim_asserter_once(chain, sworn, actors, onchain):
     """A TRUE verdict pays the asserter their bond plus the slashed challenger bond."""
     aid = swear_and_challenge(chain, sworn, actors)
     a = settle(chain, sworn, aid, TRUE)
@@ -46,7 +46,7 @@ def test_claim_asserter_once(chain, sworn, actors):
     assert sworn.assertions.get(aid).challenger_claimed is False
 
 
-def test_claim_challenger_once(chain, sworn, actors):
+def test_claim_challenger_once(chain, sworn, actors, onchain):
     """A FALSE verdict pays the challenger their bond plus the slashed asserter bond."""
     aid = swear_and_challenge(chain, sworn, actors)
     a = settle(chain, sworn, aid, FALSE)
@@ -94,7 +94,7 @@ def test_claim_twice_via_router_is_rejected(chain, sworn, actors):
     assert chain.balance_of(actors["challenger"]) == before
 
 
-def test_no_path_allows_double_payment(chain, sworn, actors):
+def test_no_path_allows_double_payment(chain, sworn, actors, onchain):
     """Mixing the direct claim and the router must not open a second payout."""
     aid = swear_and_challenge(chain, sworn, actors)
     a = settle(chain, sworn, aid, TRUE)
@@ -112,7 +112,7 @@ def test_no_path_allows_double_payment(chain, sworn, actors):
 #  invariant 4 — ordering-independence                                         #
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("first", ["asserter", "challenger"])
-def test_claims_are_independent(chain, sworn, actors, first):
+def test_claims_are_independent(chain, sworn, actors, onchain, first):
     """Either party may claim first; neither blocks nor consumes the other's share.
 
     UNRESOLVABLE is the only verdict where both sides are owed something at once,
@@ -134,7 +134,7 @@ def test_claims_are_independent(chain, sworn, actors, first):
     assert chain.balance_of(actors["challenger"]) - before["challenger"] == owed_c
 
 
-def test_one_claim_does_not_flag_the_other(chain, sworn, actors):
+def test_one_claim_does_not_flag_the_other(chain, sworn, actors, onchain):
     aid = swear_and_challenge(chain, sworn, actors)
     settle(chain, sworn, aid, UNRESOLVABLE)
     chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
@@ -236,7 +236,7 @@ def test_conservation_unchallenged(chain, sworn, actors):
 
 
 @pytest.mark.parametrize("label", [TRUE, FALSE, UNRESOLVABLE])
-def test_all_claims_drain_custody_exactly(chain, sworn, actors, label):
+def test_all_claims_drain_custody_exactly(chain, sworn, actors, onchain, label):
     """End to end: after every owed party claims, the contract holds nothing left."""
     aid = swear_and_challenge(chain, sworn, actors)
     a = settle(chain, sworn, aid, label)
@@ -254,7 +254,7 @@ def test_all_claims_drain_custody_exactly(chain, sworn, actors, label):
 # --------------------------------------------------------------------------- #
 #  protocol fee                                                                #
 # --------------------------------------------------------------------------- #
-def test_protocol_fee_claim_idempotent(chain, sworn, actors):
+def test_protocol_fee_claim_idempotent(chain, sworn, actors, onchain):
     """Admin-only, once, and it does not double-count against protocol_fees."""
     aid = swear_and_challenge(chain, sworn, actors)
     a = settle(chain, sworn, aid, TRUE)
@@ -288,7 +288,7 @@ def test_protocol_fee_is_admin_only(chain, sworn, actors):
     assert int(sworn.balance) == before
 
 
-def test_protocol_fee_accounting_across_two_assertions(chain, sworn, actors):
+def test_protocol_fee_accounting_across_two_assertions(chain, sworn, actors, onchain):
     """Two disputes accrue independently; claiming one leaves the other's fee intact."""
     aid1 = swear_and_challenge(chain, sworn, actors, statement="First disputed claim.")
     a1 = settle(chain, sworn, aid1, TRUE)
@@ -323,7 +323,7 @@ def test_claim_with_zero_payout_is_rejected(chain, sworn, actors):
     assert sworn.assertions.get(aid).challenger_claimed is False
 
 
-def test_flag_not_set_when_transfer_fails(chain, sworn, actors):
+def test_flag_not_set_when_transfer_fails(chain, sworn, actors, onchain):
     """If the payout cannot be delivered, no claim is recorded.
 
     Custody is drained out from under the contract to force `_pay` to fail. The claim
@@ -344,3 +344,169 @@ def test_flag_not_set_when_transfer_fails(chain, sworn, actors):
         chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
     assert _err(ei) == "[EXPECTED] custodied balance below payout"
     assert sworn.assertions.get(aid).asserter_claimed is False
+
+
+# --------------------------------------------------------------------------- #
+#  capability-based delivery routing                                           #
+# --------------------------------------------------------------------------- #
+#  A native transfer to an address with no code is a silent no-op on this runner
+#  (docs/GENLAYER-FEEDBACK.md, "Phase 6"), and capability cannot be probed in-line
+#  because a cross-contract call to such an address traps uncatchably. So delivery is
+#  routed off a registry that an address can only populate by proving, through its
+#  call origin, that it is a contract. These tests pin that routing down.
+
+ERR_NOT_A_CONTRACT = "[EXPECTED] caller did not prove it is a contract"
+ERR_NOT_RELAYER = "[EXPECTED] settlement relayer only"
+ERR_NOTHING_TO_CONFIRM = "[EXPECTED] no pending delivery to confirm"
+
+
+def test_wallet_cannot_register_itself_as_onchain(chain, sworn, actors):
+    """The safety property the whole registry rests on.
+
+    A wallet calling register_onchain_recipient() directly has sender == origin. If it
+    were allowed to register, its payouts would route to a native transfer that this
+    runner silently swallows — the claim would be marked settled and the money would
+    never arrive. So it must be refused.
+    """
+    with pytest.raises(Exception) as ei:
+        chain.call(sworn, "register_onchain_recipient", sender=actors["asserter"])
+    assert _err(ei) == ERR_NOT_A_CONTRACT
+    assert sworn.payout_onchain.get(actors["asserter"].as_hex, False) is False
+
+
+def test_unregistered_recipient_routes_to_relayer(chain, sworn, actors):
+    """An ordinary wallet is NOT paid natively, and is NOT marked claimed."""
+    aid = swear_and_challenge(chain, sworn, actors)
+    settle(chain, sworn, aid, TRUE)
+    assert chain.read(sworn, "get_assertion", aid,
+                      sender=actors["asserter"])["asserter_route"] == "RELAYER"
+
+    before = chain.balance_of(actors["asserter"])
+    contract_before = int(sworn.balance)
+    chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
+
+    a = sworn.assertions.get(aid)
+    assert a.asserter_pending is True
+    assert a.asserter_claimed is False, "not delivered yet — must not read as settled"
+    assert chain.balance_of(actors["asserter"]) == before
+    assert int(sworn.balance) == contract_before, "custody stays put until delivery"
+
+
+def test_registered_recipient_routes_onchain(chain, sworn, actors, onchain):
+    """A proven contract recipient is paid natively, inside the claim transaction."""
+    aid = swear_and_challenge(chain, sworn, actors)
+    a = settle(chain, sworn, aid, TRUE)
+    assert chain.read(sworn, "get_assertion", aid,
+                      sender=actors["asserter"])["asserter_route"] == "ONCHAIN"
+
+    before = chain.balance_of(actors["asserter"])
+    chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
+
+    assert chain.balance_of(actors["asserter"]) - before == int(a.payout_asserter)
+    assert sworn.assertions.get(aid).asserter_claimed is True
+    assert sworn.assertions.get(aid).asserter_pending is False
+
+
+def test_pending_claim_cannot_be_claimed_again(chain, sworn, actors):
+    """Idempotency must hold on the relayer route too — a pending delivery is not a
+    second claiming opportunity."""
+    aid = swear_and_challenge(chain, sworn, actors)
+    settle(chain, sworn, aid, TRUE)
+    chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
+
+    for method in ("claim_asserter", "claim_bond"):
+        with pytest.raises(Exception) as ei:
+            chain.call(sworn, method, aid, sender=actors["asserter"])
+        assert _err(ei) == ERR_NOTHING
+    assert sworn.assertions.get(aid).asserter_claimed is False
+
+
+def test_relayer_confirmation_completes_the_claim(chain, sworn, actors):
+    """The claim becomes settled only when the relayer attests actual delivery."""
+    aid = swear_and_challenge(chain, sworn, actors)
+    settle(chain, sworn, aid, TRUE)
+    chain.call(sworn, "set_relayer", actors["outsider"].as_hex, sender=actors["admin"])
+    chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
+    assert sworn.assertions.get(aid).asserter_claimed is False
+
+    chain.call(sworn, "confirm_delivery", aid, "asserter", "0xdeadbeef",
+               sender=actors["outsider"])
+
+    a = sworn.assertions.get(aid)
+    assert a.asserter_claimed is True and a.asserter_pending is False
+    assert a.delivery_ref == "0xdeadbeef", "attestation must be auditable, not a bare bool"
+
+
+def test_only_the_relayer_can_confirm_delivery(chain, sworn, actors):
+    aid = swear_and_challenge(chain, sworn, actors)
+    settle(chain, sworn, aid, TRUE)
+    chain.call(sworn, "set_relayer", actors["outsider"].as_hex, sender=actors["admin"])
+    chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
+
+    for role in ("asserter", "challenger", "admin"):
+        with pytest.raises(Exception) as ei:
+            chain.call(sworn, "confirm_delivery", aid, "asserter", "0x1",
+                       sender=actors[role])
+        assert _err(ei) == ERR_NOT_RELAYER
+    assert sworn.assertions.get(aid).asserter_claimed is False
+
+
+def test_confirmation_is_idempotent(chain, sworn, actors):
+    """A second attestation for the same payout raises — the relayer cannot re-settle
+    a delivery, and cannot attest one that never went pending."""
+    aid = swear_and_challenge(chain, sworn, actors)
+    settle(chain, sworn, aid, TRUE)
+    chain.call(sworn, "set_relayer", actors["outsider"].as_hex, sender=actors["admin"])
+    chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
+    chain.call(sworn, "confirm_delivery", aid, "asserter", "0x1", sender=actors["outsider"])
+
+    with pytest.raises(Exception) as ei:
+        chain.call(sworn, "confirm_delivery", aid, "asserter", "0x2", sender=actors["outsider"])
+    assert _err(ei) == ERR_NOTHING_TO_CONFIRM
+
+    # and a party that never claimed has nothing to attest either
+    with pytest.raises(Exception) as ei:
+        chain.call(sworn, "confirm_delivery", aid, "challenger", "0x3", sender=actors["outsider"])
+    assert _err(ei) == ERR_NOTHING_TO_CONFIRM
+
+
+def test_onchain_route_cannot_be_confirmed_by_relayer(chain, sworn, actors, onchain):
+    """A payout already settled natively is not pending, so the relayer cannot mark it
+    delivered a second time — the two routes cannot double-count one payout."""
+    aid = swear_and_challenge(chain, sworn, actors)
+    settle(chain, sworn, aid, TRUE)
+    chain.call(sworn, "set_relayer", actors["outsider"].as_hex, sender=actors["admin"])
+    chain.call(sworn, "claim_asserter", aid, sender=actors["asserter"])
+
+    with pytest.raises(Exception) as ei:
+        chain.call(sworn, "confirm_delivery", aid, "asserter", "0x1", sender=actors["outsider"])
+    assert _err(ei) == ERR_NOTHING_TO_CONFIRM
+
+
+def test_protocol_fee_stays_owed_until_delivered(chain, sworn, actors):
+    """A relayer-routed fee must not be booked as withdrawn before it is delivered."""
+    aid = swear_and_challenge(chain, sworn, actors)
+    a = settle(chain, sworn, aid, TRUE)
+    fee = int(a.protocol_fee)
+    chain.call(sworn, "set_relayer", actors["outsider"].as_hex, sender=actors["admin"])
+    chain.call(sworn, "claim_protocol_fee", aid, sender=actors["admin"])
+
+    assert sworn.assertions.get(aid).protocol_fee_pending is True
+    assert int(sworn.protocol_fees) == fee, "still owed until it actually lands"
+    assert int(sworn.protocol_fees_claimed) == 0
+
+    chain.call(sworn, "confirm_delivery", aid, "protocol", "0x9", sender=actors["outsider"])
+    assert int(sworn.protocol_fees) == 0
+    assert int(sworn.protocol_fees_claimed) == fee
+
+
+def test_admin_can_revoke_but_not_grant_onchain_route(chain, sworn, actors, onchain):
+    """Admin may drop a registration; admin may not create one, because only the
+    address itself can prove it has code."""
+    assert sworn.payout_onchain.get(actors["asserter"].as_hex, False) is True
+    chain.call(sworn, "revoke_onchain_recipient", actors["asserter"].as_hex,
+               sender=actors["admin"])
+    assert sworn.payout_onchain.get(actors["asserter"].as_hex, False) is False
+
+    assert not hasattr(type(sworn), "grant_onchain_recipient"), \
+        "there must be no admin path to GRANT a route without the recipient's own proof"

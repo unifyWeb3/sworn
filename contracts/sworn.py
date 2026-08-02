@@ -46,6 +46,18 @@ ERR_NOT_ADMIN = "[EXPECTED] admin only"
 ERR_NOTHING_TO_CLAIM = "[EXPECTED] nothing to claim"
 ERR_INSUFFICIENT_CUSTODY = "[EXPECTED] custodied balance below payout"
 ERR_NOT_A_PARTY = "[EXPECTED] caller is not this party to the assertion"
+ERR_NOT_RELAYER = "[EXPECTED] settlement relayer only"
+ERR_NOTHING_TO_CONFIRM = "[EXPECTED] no pending delivery to confirm"
+ERR_BAD_PARTY = "[EXPECTED] unknown settlement party"
+ERR_NOT_A_CONTRACT = "[EXPECTED] caller did not prove it is a contract"
+
+# Delivery routes (see the settlement section below and docs/CONSENSUS_DESIGN.md).
+ROUTE_ONCHAIN = "ONCHAIN"     # native transfer out of custody, completes in-transaction
+ROUTE_RELAYER = "RELAYER"     # off-chain delivery, completed by relayer attestation
+
+PARTY_ASSERTER = "asserter"
+PARTY_CHALLENGER = "challenger"
+PARTY_PROTOCOL = "protocol"
 ERR_RESOLVE_GATED = "[EXPECTED] resolve disabled until gate-zero confirmed"
 ERR_FORBIDDEN_TOKEN = "[EXPECTED] statement contains a forbidden token"
 ERR_NO_EVIDENCE = "[EXTERNAL] no evidence reachable"
@@ -136,15 +148,29 @@ class Assertion:
     payout_asserter: u256
     payout_challenger: u256
     protocol_fee: u256          # this assertion's share of self.protocol_fees
-    # Per-recipient claim flags. Each recipient claims independently and exactly
+    # Per-recipient claim state. Each recipient claims independently and exactly
     # once; no flag gates any other recipient's claim (ordering-independence).
+    #   *_claimed  -- delivery COMPLETE. Only ever set once the selected delivery
+    #                 mechanism has actually succeeded.
+    #   *_pending  -- claimed, routed to off-chain delivery, NOT yet delivered.
+    # A recipient with either flag set cannot claim again, so a pending delivery
+    # can never be double-spent into a second claim.
     asserter_claimed: bool
     challenger_claimed: bool
     protocol_fee_claimed: bool
+    asserter_pending: bool
+    challenger_pending: bool
+    protocol_fee_pending: bool
+    delivery_ref: str           # last relayer attestation ref (delivering L1 tx hash)
 
 
 class Sworn(gl.Contract):
     admin: Address
+    relayer: Address                 # attests off-chain delivery; set by admin
+    # Verified delivery-capability registry: address -> "this address has code and can
+    # receive a native transfer". Populated ONLY by register_onchain_recipient(), which
+    # an address can call only for itself -- see that method for why that is a proof.
+    payout_onchain: TreeMap[str, bool]
     resolve_enabled: bool
     window_secs: u256
     min_bond: u256
@@ -169,6 +195,7 @@ class Sworn(gl.Contract):
         self.id_nonce = u256(0)
         self.protocol_fees = u256(0)
         self.protocol_fees_claimed = u256(0)
+        self.relayer = gl.message.sender_address       # deployer until set_relayer()
 
     # ====================================================================== #
     #  helpers (all deterministic)                                           #
@@ -332,18 +359,18 @@ class Sworn(gl.Contract):
         return a
 
     def _pay(self, to_hex: str, amount: int) -> None:
-        """Release `amount` of custodied GEN to `to_hex`. The single outbound-value
-        seam in this contract — every claim goes through here.
+        """Release `amount` of custodied GEN natively. The single outbound-value seam.
 
         Bonds are custodied for real: swear()/challenge() are `.payable` and the
         contract's on-chain balance grows by exactly the bonds paid in. This releases
         them back out via the pinned runner's only outbound-value primitive, a
         PostMessage carrying `value` (SDK: ContractProxy.emit_transfer, keyword-only
-        `value` and `on`). PAYOUT_ON records which delivery stage we ask for; see its
-        definition for why.
+        `value` and `on`). PAYOUT_ON records which delivery stage we ask for.
 
-        Raises rather than returning a status: the caller sets its claimed-flag only
-        after this returns, so a revert here leaves the claim unrecorded and retryable.
+        Only ever called for a recipient in `payout_onchain` — a native transfer to an
+        address without code is a silent no-op on this runner (probe matrix in
+        docs/GENLAYER-FEEDBACK.md), so calling it unrouted would be exactly the
+        "claimed but never paid" defect this design exists to prevent.
         """
         if amount <= 0:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
@@ -353,17 +380,99 @@ class Sworn(gl.Contract):
             raise gl.vm.UserError(ERR_INSUFFICIENT_CUSTODY)
         gl.get_contract_at(Address(to_hex)).emit_transfer(value=u256(amount), on=PAYOUT_ON)
 
+    def _route_of(self, to_hex: str) -> str:
+        """Which delivery mechanism this recipient gets. Deterministic, storage-only.
+
+        Registry hit -> ONCHAIN (the address proved it has code, and contract-to-contract
+        native transfer is verified working). Otherwise RELAYER — the safe default,
+        because assuming ONCHAIN wrongly would burn the claim as settled while moving
+        nothing, whereas assuming RELAYER wrongly only costs an extra attestation step.
+
+        Note this is a *registry* lookup and not a probe on purpose: a cross-contract
+        call to an address with no code is an uncatchable trap on this runner that
+        reverts the whole transaction (see docs/GENLAYER-FEEDBACK.md, "Phase 6b"), so
+        capability cannot be tested in-line — only declared by an address that proved
+        it.
+        """
+        return ROUTE_ONCHAIN if self.payout_onchain.get(to_hex, False) else ROUTE_RELAYER
+
+    def _deliver(self, to_hex: str, amount: int) -> bool:
+        """Deliver `amount` to `to_hex` by its verified route.
+
+        Returns True iff the value left custody in THIS transaction (route ONCHAIN).
+        Returns False iff the payout is routed off-chain and is therefore NOT yet
+        delivered — the caller must record it as pending, never as claimed.
+        """
+        if amount <= 0:
+            raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
+        if int(self.balance) < amount:
+            raise gl.vm.UserError(ERR_INSUFFICIENT_CUSTODY)
+        if self._route_of(to_hex) == ROUTE_ONCHAIN:
+            self._pay(to_hex, amount)
+            return True
+        return False
+
+    @gl.public.write
+    def register_onchain_recipient(self) -> None:
+        """Declare that the CALLER can receive a native on-chain transfer.
+
+        The proof is `sender_address != origin_address`. `origin_address` is the EOA
+        that signed the transaction; `sender_address` is whoever made *this* call. They
+        differ only when the call arrived from inside another contract's execution —
+        which an ordinary wallet cannot do. So an address reaching this line with the
+        two differing has demonstrably executed code, and a native transfer to it will
+        land. A wallet calling this directly has sender == origin and is rejected: it
+        must NOT be able to talk itself onto a route that would silently swallow its
+        own payout.
+
+        This indirection exists because capability cannot be probed on this runner — a
+        cross-contract call to a code-less address is an uncatchable trap that reverts
+        the whole transaction (docs/GENLAYER-FEEDBACK.md, "Phase 6b"). Registration by
+        proven call origin is the only capability evidence available.
+
+        Contracts settling against SWORN — escrows, vaults, treasuries — call this once
+        (from their own code) and are paid natively out of custody from then on.
+        """
+        if gl.message.sender_address == gl.message.origin_address:
+            raise gl.vm.UserError(ERR_NOT_A_CONTRACT)
+        self.payout_onchain[gl.message.sender_address.as_hex] = True
+
+    @gl.public.write
+    def revoke_onchain_recipient(self, addr: str) -> None:
+        """Admin escape hatch: drop a registration. Admin can REVOKE but never GRANT —
+        granting without the caller's own proof would let a mistake route a wallet's
+        payout into a silent no-op."""
+        self._require_admin()
+        self.payout_onchain[str(addr)] = False
+
+    @gl.public.write
+    def set_relayer(self, addr: str) -> None:
+        """The address permitted to attest off-chain delivery via confirm_delivery()."""
+        self._require_admin()
+        self.relayer = Address(addr)
+
+    def _require_relayer(self) -> None:
+        if gl.message.sender_address != self.relayer:
+            raise gl.vm.UserError(ERR_NOT_RELAYER)
+
     @gl.public.write
     def claim_asserter(self, assertion_id: str) -> None:
         """Release the asserter's settled payout. Callable only by the asserter,
-        only after resolution, and exactly once."""
+        only after resolution, and exactly once.
+
+        Marked *claimed* only if the payout left custody in this transaction; a payout
+        routed off-chain is marked *pending* and becomes claimed only when the relayer
+        attests delivery via confirm_delivery(). Either flag blocks a second claim.
+        """
         a = self._resolved_assertion(assertion_id)
         if gl.message.sender_address.as_hex != a.asserter:
             raise gl.vm.UserError(ERR_NOT_A_PARTY)       # invariant 2
-        if a.asserter_claimed:
+        if a.asserter_claimed or a.asserter_pending:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)  # invariant 1
-        self._pay(a.asserter, int(a.payout_asserter))
-        a.asserter_claimed = True
+        if self._deliver(a.asserter, int(a.payout_asserter)):
+            a.asserter_claimed = True                    # delivered on-chain, now
+        else:
+            a.asserter_pending = True                    # NOT delivered yet
 
     @gl.public.write
     def claim_challenger(self, assertion_id: str) -> None:
@@ -372,31 +481,72 @@ class Sworn(gl.Contract):
         a = self._resolved_assertion(assertion_id)
         if a.challenger == "" or gl.message.sender_address.as_hex != a.challenger:
             raise gl.vm.UserError(ERR_NOT_A_PARTY)       # invariant 2
-        if a.challenger_claimed:
+        if a.challenger_claimed or a.challenger_pending:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)  # invariant 1
-        self._pay(a.challenger, int(a.payout_challenger))
-        a.challenger_claimed = True
+        if self._deliver(a.challenger, int(a.payout_challenger)):
+            a.challenger_claimed = True
+        else:
+            a.challenger_pending = True
 
     @gl.public.write
     def claim_protocol_fee(self, assertion_id: str) -> None:
         """Withdraw this assertion's protocol cut to the admin. Admin-only, once.
 
         Fee accounting: resolve() adds each assertion's cut to self.protocol_fees,
-        which therefore means *accrued and not yet withdrawn*. Withdrawing moves the
-        amount to self.protocol_fees_claimed, so total accrued is always
-        protocol_fees + protocol_fees_claimed and no assertion is counted twice.
+        which therefore means *accrued and not yet withdrawn*. The move into
+        self.protocol_fees_claimed happens on DELIVERY, not on request, so total
+        accrued is always protocol_fees + protocol_fees_claimed, no assertion is
+        counted twice, and a fee awaiting off-chain delivery still reads as owed.
         """
         self._require_admin()                            # invariant 2
         a = self._resolved_assertion(assertion_id)
-        if a.protocol_fee_claimed:
+        if a.protocol_fee_claimed or a.protocol_fee_pending:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)  # invariant 1
         amt = int(a.protocol_fee)
         if amt <= 0 or int(self.protocol_fees) < amt:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
-        self._pay(self.admin.as_hex, amt)
+        if self._deliver(self.admin.as_hex, amt):
+            self._book_fee_delivered(a, amt)
+        else:
+            a.protocol_fee_pending = True
+
+    def _book_fee_delivered(self, a: Assertion, amt: int) -> None:
         a.protocol_fee_claimed = True
+        a.protocol_fee_pending = False
         self.protocol_fees = u256(int(self.protocol_fees) - amt)
         self.protocol_fees_claimed = u256(int(self.protocol_fees_claimed) + amt)
+
+    @gl.public.write
+    def confirm_delivery(self, assertion_id: str, party: str, ref: str) -> None:
+        """Relayer attestation: mark a pending off-chain payout as actually delivered.
+
+        This is the second half of the RELAYER route and the reason a relayer-routed
+        claim is never marked complete on request. `ref` is the delivering L1
+        transaction hash, recorded so the attestation is auditable rather than a bare
+        boolean. Only the address in `self.relayer` may call it, and only against a
+        payout that is genuinely pending — attesting twice, or attesting a payout that
+        was already settled on-chain, raises.
+        """
+        self._require_relayer()
+        a = self._resolved_assertion(assertion_id)
+        p = str(party)
+        if p == PARTY_ASSERTER:
+            if not a.asserter_pending or a.asserter_claimed:
+                raise gl.vm.UserError(ERR_NOTHING_TO_CONFIRM)
+            a.asserter_pending = False
+            a.asserter_claimed = True
+        elif p == PARTY_CHALLENGER:
+            if not a.challenger_pending or a.challenger_claimed:
+                raise gl.vm.UserError(ERR_NOTHING_TO_CONFIRM)
+            a.challenger_pending = False
+            a.challenger_claimed = True
+        elif p == PARTY_PROTOCOL:
+            if not a.protocol_fee_pending or a.protocol_fee_claimed:
+                raise gl.vm.UserError(ERR_NOTHING_TO_CONFIRM)
+            self._book_fee_delivered(a, int(a.protocol_fee))
+        else:
+            raise gl.vm.UserError(ERR_BAD_PARTY)
+        a.delivery_ref = str(ref)[:80]
 
     @gl.public.write
     def claim_bond(self, assertion_id: str) -> None:
@@ -413,10 +563,12 @@ class Sworn(gl.Contract):
         if who != a.asserter and who != a.challenger:
             raise gl.vm.UserError(ERR_NOT_A_PARTY)
         claimed_any = False
-        if who == a.asserter and not a.asserter_claimed and int(a.payout_asserter) > 0:
+        if (who == a.asserter and not a.asserter_claimed and not a.asserter_pending
+                and int(a.payout_asserter) > 0):
             self.claim_asserter(assertion_id)
             claimed_any = True
-        if who == a.challenger and not a.challenger_claimed and int(a.payout_challenger) > 0:
+        if (who == a.challenger and not a.challenger_claimed and not a.challenger_pending
+                and int(a.payout_challenger) > 0):
             self.claim_challenger(assertion_id)
             claimed_any = True
         if not claimed_any:
@@ -638,6 +790,12 @@ class Sworn(gl.Contract):
             "asserter_claimed": a.asserter_claimed,
             "challenger_claimed": a.challenger_claimed,
             "protocol_fee_claimed": a.protocol_fee_claimed,
+            "asserter_pending": a.asserter_pending,
+            "challenger_pending": a.challenger_pending,
+            "protocol_fee_pending": a.protocol_fee_pending,
+            "asserter_route": self._route_of(a.asserter),
+            "challenger_route": self._route_of(a.challenger) if a.challenger else "",
+            "delivery_ref": a.delivery_ref,
             # Compatibility field, derived: True once every party owed anything on
             # this assertion has claimed. Per-recipient state lives in the three
             # explicit flags above -- prefer those.
@@ -714,6 +872,7 @@ class Sworn(gl.Contract):
     def params(self) -> dict:
         return {
             "admin": str(self.admin),
+            "relayer": str(self.relayer),
             "resolve_enabled": self.resolve_enabled,
             "window_secs": int(self.window_secs),
             "min_bond": str(int(self.min_bond)),

@@ -60,6 +60,33 @@ def sworn(chain, actors):
     return glstub.deploy(sworn_mod.Sworn, deployer=actors["admin"], chain=chain)
 
 
+def register_onchain(chain, sworn, who):
+    """Register `who` as on-chain-deliverable, the way a real contract recipient does.
+
+    register_onchain_recipient() only accepts a caller whose sender_address differs
+    from origin_address — i.e. an internal call, which only a contract can make. This
+    pushes an outer frame so the registering call looks contract-originated, exactly
+    as it would on-chain.
+    """
+    chain._stack.append({"sender_address": glstub.Address(glstub.ZERO_ADDR),
+                         "origin_address": chain.new_address("eoa"),
+                         "value": glstub.u256(0),
+                         "contract_address": glstub.Address(glstub.ZERO_ADDR)})
+    try:
+        chain.call(sworn, "register_onchain_recipient", sender=who)
+    finally:
+        chain._stack.pop()
+
+
+@pytest.fixture
+def onchain(chain, sworn, actors):
+    """Both parties and the admin verified as native-transfer recipients, so claims
+    take the ONCHAIN route and settle inside the claim transaction."""
+    for role in ("asserter", "challenger", "admin"):
+        register_onchain(chain, sworn, actors[role])
+    return actors
+
+
 def swear_and_challenge(chain, sworn, actors, statement="The sky is blue today.",
                         bond=BOND, cbond=BOND):
     """Drive a real swear() + challenge() and return the assertion id."""

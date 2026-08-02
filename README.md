@@ -105,7 +105,8 @@ risk before you sign. The floor is `_effective_min_bond(who) = min_bond * (1 + g
 │                  pure reads of settled state                    │
 ├─────────────────────────────────────────────────────────────────┤
 │ DETERMINISTIC    swear · challenge · finalize_unchallenged ·    │
-│ PROTOCOL CORE    claim_bond — state machine + integer math,     │
+│ PROTOCOL CORE    claim_asserter/challenger/protocol_fee —       │
+│                  state machine + integer math,                  │
 │                  no LLM, no network, no consensus               │
 ├─────────────────────────────────────────────────────────────────┤
 │ CONDITIONAL      resolve() — only for CHALLENGED assertions:    │
@@ -213,16 +214,33 @@ repo is built around, not an afterthought.
   risen to roughly 0.16 GEN from a 0.01 GEN base.
 - **Challenger bond ≥ asserter bond.** A challenger cannot contest with a token amount and hope
   to win big off someone else's larger stake.
-- **The payout model is settlement-intent + off-chain relayer.** `claim_bond()` runs fully
-  on-chain and records a *settlement intent*: it computes who is owed what (already stored in
-  `payout_asserter` / `payout_challenger`), flips `payout_claimed` to `True`, and stops there.
-  The *verdict* — who won, by how much, what the protocol keeps — is entirely trustless and
-  on-chain. The *cash delivery* is handled by `scripts/relay_payouts.py`, an off-chain relayer
-  that reads pending intents and sends real GEN from a separately funded wallet via a plain
-  signed L1 transaction. This is necessary because GenVM's `emit_transfer` is a confirmed no-op
-  on this pinned runner — verified for both EOA *and* contract targets with a throwaway
-  sender/receiver contract pair — a structural limitation of the runner, not specific to SWORN.
-  Full diagnosis: [`docs/GENLAYER-FEEDBACK.md`](docs/GENLAYER-FEEDBACK.md).
+- **Settlement is per-recipient, idempotent, and releases real custody.** Each side calls its
+  own claim — `claim_asserter()`, `claim_challenger()`, `claim_protocol_fee()` — independently,
+  in any order, and exactly once. (`claim_bond()` remains as a thin compatibility router.) The
+  verdict, the split and the ledger are entirely trustless and on-chain, and the conservation
+  identity `payout_asserter + payout_challenger + protocol_fee == bond + challenger_bond` holds
+  integer-exact on every settlement path.
+- **Delivery is routed by *verified* recipient capability**, because this runner will not
+  deliver value to a wallet. Measured, not assumed (probe matrix with tx ids in
+  [`docs/GENLAYER-FEEDBACK.md`](docs/GENLAYER-FEEDBACK.md)):
+
+  | recipient | route | what happens |
+  |---|---|---|
+  | contract (proved it has code) | `ONCHAIN` | native transfer out of custody, inside the claim tx; marked `*_claimed` |
+  | wallet | `RELAYER` | marked `*_pending`, custody untouched, delivered by `scripts/relay_payouts.py`, then attested on-chain via `confirm_delivery()` |
+
+  **A claim is never marked complete before the money moves.** A wallet payout reads as
+  `pending` — claimed but undelivered — until the relayer attests the delivering L1 tx hash.
+  Capability is proved, not declared: `register_onchain_recipient()` only accepts a caller
+  whose `sender_address != origin_address`, which only an internal (contract-originated) call
+  can satisfy, so a wallet cannot route its own payout into a transfer that would silently
+  swallow it.
+- **The earlier "`emit_transfer` is a universal no-op" finding in this repo was wrong**, and is
+  corrected in [`docs/GENLAYER-FEEDBACK.md`](docs/GENLAYER-FEEDBACK.md). The SDK signature is
+  `emit_transfer(*, value, on=…)`; the default `on='finalized'` queues the transfer against a
+  finalization Bradbury does not reliably reach, so it reports success and moves nothing. With
+  `on='accepted'` the same call pays. The genuine remaining gap is contract→EOA, not the
+  primitive itself.
 - **Delivery is proven by balance-delta, not by a clean `ACCEPTED` poll**: winner
   **+0.039000 GEN**, loser **−0.039003 GEN**, the 0.000003 GEN difference being the relay
   transaction's own gas.
@@ -302,7 +320,7 @@ The worked escrow example and the one caveat that applies to any contract built 
 | Component | State |
 |---|---|
 | **Gate-zero probe** (`contracts/gatezero.py`) | Ready — run first, see [`GATEZERO_RUNBOOK.md`](GATEZERO_RUNBOOK.md) |
-| **Phase 1 — deterministic core** | **LIVE** — `swear` / `challenge` / `finalize_unchallenged` / `claim_bond` / `read_truth` + guards, slash math, greybox hardening |
+| **Phase 1 — deterministic core** | **LIVE** — `swear` / `challenge` / `finalize_unchallenged` / per-recipient `claim_*` / `read_truth` + guards, slash math, greybox hardening |
 | **Phase 2 — `resolve()` (`WEB_EVENT`)** | **LIVE** — text-rendered legible evidence + a deterministic independent-search proxy, both verified load-bearing |
 | **Phase 3 — real economics** | **LIVE** — GEN payouts via settlement-intent + off-chain relayer (balance-delta proven), `dispute_summary` view, `consumer_escrow` composability proven both ways |
 | **Phase 3 — `ONCHAIN_METRIC`** | **LIVE** — `TRUE` and `FALSE` claims resolved against real Ethereum mainnet state via `eth_call` proxied through Render, per-round block pinning, API key server-side |

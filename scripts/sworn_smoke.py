@@ -117,10 +117,24 @@ def main() -> int:
         print(raw_read(client, account, A, "read_truth", [sys.argv[2]]))
         print(raw_read(client, account, A, "get_assertion", [sys.argv[2]]))
 
-    elif cmd == "claim":
-        tx = client.write_contract(address=A, function_name="claim_bond", args=[sys.argv[2]])
+    elif cmd in ("claim", "claim_asserter", "claim_challenger", "claim_fee"):
+        fn = {"claim": "claim_bond", "claim_asserter": "claim_asserter",
+              "claim_challenger": "claim_challenger", "claim_fee": "claim_protocol_fee"}[cmd]
+        before = client.get_balance(account.address)
+        tx = client.write_contract(address=A, function_name=fn, args=[sys.argv[2]])
         print("tx", tx, "->", poll(client, tx))
-        print("balance:", client.get_balance(account.address) / 1e18, "GEN")
+        a = raw_read(client, account, A, "get_assertion", [sys.argv[2]])
+        after = client.get_balance(account.address)
+        print(f"balance: {before/1e18:.6f} -> {after/1e18:.6f} GEN ({(after-before)/1e18:+.6f})")
+        print("asserter  claimed/pending:", a["asserter_claimed"], a["asserter_pending"],
+              "route", a["asserter_route"])
+        print("challenger claimed/pending:", a["challenger_claimed"], a["challenger_pending"],
+              "route", a["challenger_route"])
+        if a["asserter_pending"] or a["challenger_pending"]:
+            print("NOTE: pending = claimed but NOT yet delivered. This recipient is a "
+                  "wallet, and a native transfer to a wallet is a no-op on this runner "
+                  "(docs/GENLAYER-FEEDBACK.md). Run scripts/relay_payouts.py to deliver "
+                  "and attest it; only then does the contract mark it claimed.")
 
     elif cmd == "payout_proof":
         # Phase 3 Task 1: prove claim_bond() actually moves GEN, with two distinct
@@ -170,16 +184,22 @@ def main() -> int:
         print(f"{winner_role} claim_bond tx", tx, "->", claim_status)
         a2 = raw_read(client, account, A, "get_assertion", [aid])
         owed = int(a2["payout_asserter"]) if winner_role == "asserter" else int(a2["payout_challenger"])
-        print(f"payout_claimed: {a2['payout_claimed']}  owed: {owed/1e18:.6f} GEN")
-        if claim_status not in GOOD.values() or not a2["payout_claimed"]:
+        wf = "asserter" if winner_role == "asserter" else "challenger"
+        recorded = a2[f"{wf}_claimed"] or a2[f"{wf}_pending"]
+        print(f"{wf}: claimed={a2[f'{wf}_claimed']} pending={a2[f'{wf}_pending']} "
+              f"route={a2[f'{wf}_route']}  owed: {owed/1e18:.6f} GEN")
+        if claim_status not in GOOD.values() or not recorded:
             raise SystemExit("claim_bond did not durably succeed -- not relaying a payout "
                               "the contract hasn't recorded as claimed. Retry claim_bond first.")
 
-        # The relayer half: claim_bond() only records the settlement intent (see
-        # contracts/sworn.py's _pay docstring -- emit_transfer doesn't move GEN on
-        # this runner). scripts/relay_payouts.py does this for real; here we do the
-        # same plain-L1-transaction delivery inline, using the loser's own wallet as
-        # the relayer, so the proof is self-contained in one command.
+        # The relayer half. The winner here is a WALLET, and a native transfer to a
+        # wallet is a silent no-op on this runner (probe matrix in
+        # docs/GENLAYER-FEEDBACK.md), so claim_* routed this payout to RELAYER and
+        # marked it *_pending rather than claimed. scripts/relay_payouts.py delivers
+        # and attests for real; here we do the same plain-L1 delivery inline, using
+        # the loser's wallet as the relayer, so the proof is one self-contained
+        # command. A CONTRACT recipient would have been paid natively out of custody
+        # inside claim_* and would never reach this branch.
         winner_before = winner_client.get_balance(winner_account.address)
         loser_before = loser_client.get_balance(loser_account.address)
 
