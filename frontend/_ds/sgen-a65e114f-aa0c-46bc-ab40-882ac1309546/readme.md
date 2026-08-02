@@ -35,7 +35,7 @@ The system was derived entirely from **`uploads/sworn.txt`** (the SWORN protocol
 
 - Protocol contracts: `contracts/sworn.py`, `contracts/consumer_escrow.py`, `contracts/gatezero.py`
 - Docs: `docs/CONSENSUS_DESIGN.md`, `docs/FINALIZATION_RATE.md`, `docs/BUILD.md`, `docs/GENLAYER-FEEDBACK.md`
-- Pinned SWORN contract: `0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd` (explorer-bradbury.genlayer.com)
+- Pinned SWORN contract: `0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99` (explorer-bradbury.genlayer.com)
 - Runner: `py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6`
 
 > ⚠️ **Fonts are substitutions.** No brand fonts were supplied. See §5 and `tokens/fonts.css`. Replace with licensed binaries when available.

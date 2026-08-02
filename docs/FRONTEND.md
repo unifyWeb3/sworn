@@ -44,7 +44,7 @@ replicates the proven Python `scripts/_gl.py::raw_read` wire format directly:
 
 **Verified live** (Node 18, `frontend/smoke_read.mjs`): `params()`,
 `list_assertions("")`, `get_assertion(id)` and `read_truth(id)` all round-trip
-against `0x8666…F3Cd` and return the exact object shapes the Python harness
+against `0x74Cd…9B99` and return the exact object shapes the Python harness
 gets. Integers arrive as JS numbers when ≤ MAX_SAFE_INTEGER, `u256` money
 fields arrive as strings from the contract views (display-converted by
 `fmtGen`, 6 dp).
@@ -157,13 +157,15 @@ live hydration through `sworn-client.js`:
   `RESOLVED_*`.
 - **Writes** (`submitSwear`, `doChallenge`, `doResolve`, `doFinalize`, `claimBond`)
   through the injected wallet, each followed by verify-by-read; `resolve` warms the
-  proxy first and streams consensus phase names; `claim` shows relayer-delivery copy.
+  proxy first and streams consensus phase names; `claim` shows route-appropriate copy
+  (on-chain release vs pending relayer delivery).
 - **Honest scope**: dashboard finalization/agreement stats are labeled doc-sourced;
   the validators page shows the static consensus-set facts plus votes only for
   resolves initiated in the current session (no fabricated global feed); activity is
   the local tx journal + recent on-chain settlements; the read_truth "consumer
   effect" panel is labeled an example. Wallet figures are computed from live records
-  for the connected address; claim records an intent, GEN arrives via the relayer.
+  for the connected address; a claim either releases custody on-chain (contract
+  recipients) or is marked pending until the relayer delivers and attests (wallets).
 
 ## Responsive refinement (mobile/tablet spec v1.0 — layout only, identity unchanged)
 
@@ -235,5 +237,8 @@ demo loop) is the remaining user-driven gate.
   session-initiated resolves.
 - Never trust a bare ACCEPTED: every write is followed by a verify-by-read
   before the UI declares success (the documented Bradbury trap).
-- `claim_bond()` records a settlement intent; GEN arrives via the off-chain
-  relayer — every claim surface says so.
+- Claims are per-recipient (`claim_asserter` / `claim_challenger` /
+  `claim_protocol_fee`; `claim_bond` is a compatibility router) and delivery is
+  routed by verified recipient capability: a contract recipient is paid out of
+  custody inside the claim transaction, a wallet is marked `*_pending` until the
+  relayer delivers and attests. Every claim surface says which of the two applies.

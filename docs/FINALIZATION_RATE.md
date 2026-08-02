@@ -51,12 +51,17 @@ reliability quirks, all logged in detail in `docs/GENLAYER-FEEDBACK.md`:
   dropped, leaving an orphaned `PENDING` assertion blocking the dedup guard on
   re-swearing the same statement — recovered by challenging/resolving the existing
   orphan directly instead of re-swearing.
-- **`claim_bond()` does not currently return locked GEN** — it polls to `ACCEPTED` but
-  `payout_claimed` never flips and the wallet balance never moves, most likely because
-  `_pay()`'s `chain.Account(...).emit_transfer(...)` call reverts (a pre-existing,
-  unverified Phase-1 API noted in `contracts/sworn.py`'s own `[VERIFY-ON-DOCS]`
-  comment). This is a Phase-1 payout gap, out of Phase 2's scope to fix, but it means
-  bonds spent during this measurement are not currently reclaimable.
+- **`claim_bond()` did not return locked GEN during this measurement.** The diagnosis
+  recorded here originally — that `_pay()`'s `chain.Account(...).emit_transfer(...)`
+  reverted — was **wrong on both counts**, and is retracted. `chain.Account` does not
+  exist in the SDK generation this runner pins, and `emit_transfer` is not broken. The
+  real causes were established later and are documented in
+  [`GENLAYER-FEEDBACK.md`](GENLAYER-FEEDBACK.md) "Phase 6": the SDK default
+  `on='finalized'` defers delivery until finalization, and contract→EOA transfers do not
+  pay at all on this runner. Settlement has since been reworked around that
+  (per-recipient claims, capability-routed delivery); see
+  [`CONSENSUS_DESIGN.md`](CONSENSUS_DESIGN.md) and [`LIVE-PROOF.md`](LIVE-PROOF.md).
+  Bonds spent during *this* measurement run remain unreclaimed — it predates the rework.
 
 None of these were evidence-pipeline or prompt-correctness issues — once a transaction
 durably landed, the label was always right. The lesson for any future bulk live-network

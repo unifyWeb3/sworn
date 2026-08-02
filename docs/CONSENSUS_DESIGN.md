@@ -175,6 +175,43 @@ without asserting that money moved. Custody is not debited on the relayer route 
 GEN stays in the contract until an attested delivery, and `protocol_fees` likewise
 still reads as owed until the fee actually lands.
 
+### The relayer route strands the bond, and the relayer funds delivery itself
+
+This is the sharpest consequence of the runtime limitation above, and anyone asked to
+run a relayer needs it stated plainly before they start.
+
+`_pay()` is the only outbound-value path in the contract. It is reachable only through
+`_deliver()`, and only on the `ONCHAIN` route. There is no withdraw, drain or
+admin-sweep function. So on the `RELAYER` route:
+
+- the relayer sends the GEN to the recipient **from its own balance**, off-chain;
+- `confirm_delivery()` marks the claim complete;
+- **the corresponding bond stays in the contract permanently.** It cannot be sent to a
+  wallet — that is exactly the capability the runner does not provide — and once the
+  claimed flag is set there is no remaining claim path to release it.
+
+There is therefore **no on-chain reimbursement path for the relayer**. A relayer is an
+uncompensated funding source: it needs its own independently funded wallet, it never
+gets that money back from the contract, and the contract's custodied balance grows
+monotonically by the amount of every wallet payout it settles.
+
+This is a bounded consequence of the documented runtime limitation, not a design
+preference. The funds are not "lost" in a way a different contract design would avoid —
+on this runner they cannot reach a wallet from a contract balance by any means. If the
+EOA-transfer gap is closed upstream (see `docs/UPSTREAM-ISSUE.md`), the same
+`_deliver()` seam routes every recipient `ONCHAIN` and the problem disappears without a
+protocol change; the stranded balances from before that point would still need a
+migration path.
+
+Two implications worth designing around:
+
+1. **Do not run a relayer for a deployment you do not control**, unless the operator is
+   also the party benefiting from the protocol fees — there is no in-protocol way to pay
+   them back.
+2. **The contract's balance is not a solvency signal.** `custodied_balance` includes
+   bonds backing claims that were already settled off-chain, so it overstates outstanding
+   obligations. Read the per-assertion `*_claimed` / `*_pending` flags instead.
+
 **Capability is proved, not declared.** `register_onchain_recipient()` accepts a caller
 only when `sender_address != origin_address`. `origin_address` is the wallet that
 signed the transaction; the two differ only for an internal call, which a wallet cannot

@@ -10,12 +10,12 @@ validator consensus with skin in the game.**
 [![Live App](https://img.shields.io/badge/Live_App-swornic.vercel.app-1f6feb?style=flat-square)](https://swornic.vercel.app/)
 [![Demo Video](https://img.shields.io/badge/Demo_Video-YouTube-ff0000?style=flat-square)](https://youtu.be/iMwNheI6koc)
 [![Launch Thread](https://img.shields.io/badge/Launch_Thread-X-000000?style=flat-square)](https://x.com/i/status/2075976433655075091)
-[![Contract](https://img.shields.io/badge/Contract-0x8666...F3Cd-c49646?style=flat-square)](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)
+[![Contract](https://img.shields.io/badge/Contract-0x74Cd...9B99-c49646?style=flat-square)](https://explorer-bradbury.genlayer.com/address/0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99)
 [![Chain](https://img.shields.io/badge/Chain-Bradbury_4221-6e7681?style=flat-square)](https://explorer-bradbury.genlayer.com)
 
 **[Live App](https://swornic.vercel.app/)** · **[Demo Video](https://youtu.be/iMwNheI6koc)** ·
 **[Launch Thread](https://x.com/i/status/2075976433655075091)** ·
-**[Contract on Bradbury](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)** ·
+**[Contract on Bradbury](https://explorer-bradbury.genlayer.com/address/0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99)** ·
 **[Search / RPC Proxy](https://sworn.onrender.com)** · Chain: **Bradbury 4221**
 
 ---
@@ -214,7 +214,8 @@ repo is built around, not an afterthought.
   risen to roughly 0.16 GEN from a 0.01 GEN base.
 - **Challenger bond ≥ asserter bond.** A challenger cannot contest with a token amount and hope
   to win big off someone else's larger stake.
-- **Settlement is per-recipient, idempotent, and releases real custody.** Each side calls its
+- **Settlement is per-recipient, idempotent, and releases real custody on-chain wherever the
+  runner permits it.** Each side calls its
   own claim — `claim_asserter()`, `claim_challenger()`, `claim_protocol_fee()` — independently,
   in any order, and exactly once. (`claim_bond()` remains as a thin compatibility router.) The
   verdict, the split and the ledger are entirely trustless and on-chain, and the conservation
@@ -229,8 +230,12 @@ repo is built around, not an afterthought.
   | contract (proved it has code) | `ONCHAIN` | native transfer out of custody, inside the claim tx; marked `*_claimed` |
   | wallet | `RELAYER` | marked `*_pending`, custody untouched, delivered by `scripts/relay_payouts.py`, then attested on-chain via `confirm_delivery()` |
 
-  **A claim is never marked complete before the money moves.** A wallet payout reads as
-  `pending` — claimed but undelivered — until the relayer attests the delivering L1 tx hash.
+  **A claim is never marked complete before the money moves** — on the `ONCHAIN` route that is
+  enforced by the contract itself. On the `RELAYER` route the guarantee extends only as far as
+  the relayer's honesty: the contract cannot verify an L1 hash from inside, so
+  `scripts/relay_payouts.py` waits for the delivery receipt and refuses to attest without one.
+  This repository preserves a live example of what a *false* attestation looks like, and why
+  that check exists ([`docs/LIVE-PROOF.md`](docs/LIVE-PROOF.md)).
   Capability is proved, not declared: `register_onchain_recipient()` only accepts a caller
   whose `sender_address != origin_address`, which only an internal (contract-originated) call
   can satisfy, so a wallet cannot route its own payout into a transfer that would silently
@@ -242,15 +247,31 @@ repo is built around, not an afterthought.
   so every earlier observation window was shorter than finalization. With `on='accepted'` the
   same call pays inside the transaction. The genuine remaining gap is contract→EOA, which never
   pays under either setting even after finalization — not the primitive itself.
-- **Delivery is proven by balance-delta, not by a clean `ACCEPTED` poll**: winner
-  **+0.039000 GEN**, loser **−0.039003 GEN**, the 0.000003 GEN difference being the relay
-  transaction's own gas.
+- **Delivery is proven by balance-delta, not by a clean `ACCEPTED` poll.** Live on Bradbury,
+  a contract recipient's claim released custody inside the claim transaction: recipient
+  **+0.005000 GEN**, contract **−0.005000 GEN**, the recipient's `__receive__` fired, and a
+  second claim moved **+0.000000** on both sides. Full transcript with tx ids:
+  [`docs/LIVE-PROOF.md`](docs/LIVE-PROOF.md).
 - **`dispute_summary(assertion_id)`** reads the whole economic story in one call: asserter,
   challenger, winner, loser, slashed amount, protocol fee, label, claimed.
-- **Composability proven both ways.** A real consumer contract
+- **The relayer is an unreimbursed funding source, and the bond it covers stays locked.** On
+  the `RELAYER` route the relayer pays the recipient from its **own** balance and the
+  corresponding bond remains in the contract permanently — `_pay()` cannot reach a wallet, so
+  there is no on-chain reimbursement path and no way to release that balance once the claim is
+  marked complete. This is a bounded consequence of the runner limitation above, not a design
+  choice, and it disappears if the EOA-transfer gap is closed upstream. Two practical
+  corollaries: don't run a relayer for a deployment you don't control, and don't read
+  `custodied_balance` as a solvency figure — it includes bonds behind payouts already settled
+  off-chain. Full statement in
+  [`docs/CONSENSUS_DESIGN.md`](docs/CONSENSUS_DESIGN.md#the-relayer-route-strands-the-bond-and-the-relayer-funds-delivery-itself).
+- **Composability proven three ways, not two.** A real consumer contract
   ([`contracts/consumer_escrow.py`](contracts/consumer_escrow.py)) gates its own release on
-  `read_truth()` and correctly refuses to release on anything but a confirmed `TRUE` — live on
-  Bradbury, `RELEASED` for a `TRUE` claim and `REFUNDED` for a `FALSE` one.
+  `read_truth()` and distinguishes **release / refund / wait**: `RESOLVED_TRUE` releases to the
+  beneficiary, `RESOLVED_FALSE` and `RESOLVED_UNRESOLVABLE` refund the depositor, and a
+  `PENDING` / `CHALLENGED` / `RESOLVING` assertion **refuses to settle at all** rather than
+  treating "not true yet" as "false". Proven live on Bradbury: `release()` against pending truth
+  left the escrow byte-for-byte unchanged and moved nothing
+  ([`docs/LIVE-PROOF.md`](docs/LIVE-PROOF.md)).
 
 ## The finalization curve
 
@@ -323,7 +344,7 @@ The worked escrow example and the one caveat that applies to any contract built 
 | **Gate-zero probe** (`contracts/gatezero.py`) | Ready — run first, see [`GATEZERO_RUNBOOK.md`](GATEZERO_RUNBOOK.md) |
 | **Phase 1 — deterministic core** | **LIVE** — `swear` / `challenge` / `finalize_unchallenged` / per-recipient `claim_*` / `read_truth` + guards, slash math, greybox hardening |
 | **Phase 2 — `resolve()` (`WEB_EVENT`)** | **LIVE** — text-rendered legible evidence + a deterministic independent-search proxy, both verified load-bearing |
-| **Phase 3 — real economics** | **LIVE** — GEN payouts via settlement-intent + off-chain relayer (balance-delta proven), `dispute_summary` view, `consumer_escrow` composability proven both ways |
+| **Phase 3 — real economics** | **LIVE** — per-recipient idempotent claims with capability-routed delivery (on-chain release balance-delta proven; wallets via relayer attestation), `dispute_summary` view, `consumer_escrow` composability including the wait state |
 | **Phase 3 — `ONCHAIN_METRIC`** | **LIVE** — `TRUE` and `FALSE` claims resolved against real Ethereum mainnet state via `eth_call` proxied through Render, per-round block pinning, API key server-side |
 | **Phase 4 — tests** | Band test passing; deterministic-core + finalization-rate measured live |
 | **Phase 5 — frontend** | **LIVE** — [swornic.vercel.app](https://swornic.vercel.app/): landing + an 11-route console (dashboard, assertions, detail, swear, `read_truth()` explorer, activity, validators, wallet, developers, docs, settings), zero-dependency `gen_call` reads with EIP-1193 writes, proxy-cached read tier with direct-RPC fallback and "verify on chain", four headless smokes gating CI |
@@ -403,7 +424,7 @@ python scripts/sworn_smoke.py params
 Deploy target: **Bradbury (chain 4221)**. Runner:
 `py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6`.
 Pinned SWORN address:
-[`0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd`](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd)
+[`0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99`](https://explorer-bradbury.genlayer.com/address/0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99)
 (see [`deploy/sworn.deployment.json`](deploy/sworn.deployment.json); rotates on redeploy —
 `frontend/sworn-config.js` is generated from it and CI hard-fails if the two drift).
 
@@ -422,6 +443,6 @@ submitted snapshot.
 | **Live app** | https://swornic.vercel.app/ |
 | **Demo video** | https://youtu.be/iMwNheI6koc |
 | **Launch thread** | https://x.com/i/status/2075976433655075091 |
-| **Contract (Bradbury 4221)** | [`0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd`](https://explorer-bradbury.genlayer.com/address/0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd) |
+| **Contract (Bradbury 4221)** | [`0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99`](https://explorer-bradbury.genlayer.com/address/0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99) |
 | **Search / RPC proxy** | https://sworn.onrender.com |
 | **Docs index** | [`docs/`](docs/) — [consensus](docs/CONSENSUS_DESIGN.md) · [build](docs/BUILD.md) · [finalization](docs/FINALIZATION_RATE.md) · [runner feedback](docs/GENLAYER-FEEDBACK.md) · [architecture & roadmap](docs/SUBMISSION_SPEC.md) · [frontend](docs/FRONTEND.md) |

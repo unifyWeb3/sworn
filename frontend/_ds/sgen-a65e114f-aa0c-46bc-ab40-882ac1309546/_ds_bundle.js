@@ -2529,7 +2529,7 @@ if (typeof document !== "undefined" && !document.getElementById("sworn-rt-css"))
  * contracts build on SWORN.
  */
 function ReadTruthBlock({
-  assertionId = "0x8666…F3Cd",
+  assertionId = "0x74Cd…9B99",
   result = "true",
   gate,
   file = "consumer_escrow.py",
@@ -2825,7 +2825,7 @@ if (typeof document !== "undefined" && !document.getElementById("sworn-assert-cs
  * SWORN interface — a single contested claim, at a glance.
  */
 function AssertionCard({
-  id = "0x8666…F3Cd",
+  id = "0x74Cd…9B99",
   statement,
   label = "pending",
   bond,
@@ -3218,7 +3218,7 @@ window.CONSOLE_DATA = {
     caption: "kept, last 30d"
   }],
   assertions: [{
-    id: "0x8666…F3Cd",
+    id: "0x74Cd…9B99",
     label: "challenged",
     statement: "ETH/USD exceeded 4000 at block 4221908.",
     bond: "0.039000",
@@ -3264,7 +3264,7 @@ window.CONSOLE_DATA = {
     sworn: "4d ago"
   }],
   detail: {
-    id: "0x8666…F3Cd",
+    id: "0x74Cd…9B99",
     statement: "ETH/USD exceeded 4000 at block 4221908.",
     label: "challenged",
     type: "ONCHAIN_METRIC",

@@ -9,7 +9,7 @@ wagmi/RainbowKit. Surface the consensus process as first-class UX.
 |---|---|---|
 | `/` explore feed | `list_assertions`, `read_truth` | — |
 | `/swear` | `params` | `swear` (payable) |
-| `/a/[id]` detail | `get_assertion`, `read_truth` | `challenge`, `finalize_unchallenged`, `resolve`, `claim_bond` |
+| `/a/[id]` detail | `get_assertion`, `read_truth` | `challenge`, `finalize_unchallenged`, `resolve`, `claim_asserter` / `claim_challenger` (via the `claim_bond` router) |
 | `/build` consumer docs | — | — (`@gl.contract_interface` snippet for `read_truth`) |
 
 ## Consensus UX (the part reviewers look for)

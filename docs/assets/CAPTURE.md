@@ -2,7 +2,7 @@
 
 All images in this directory are **real captures of the live deployment**
 (https://swornic.vercel.app), taken headlessly at a 1440px-wide viewport against the
-pinned contract `0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd` on Bradbury 4221. Each
+pinned contract `0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99` on Bradbury 4221. Each
 image height is trimmed to its content. No placeholders, no mockups, no composites.
 
 | File | View | What it shows |

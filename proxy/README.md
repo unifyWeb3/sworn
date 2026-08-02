@@ -50,7 +50,7 @@ only so the CI consistency check has a documented value to compare against
 
 | Var | Default | Meaning |
 |---|---|---|
-| `SWORN_ADDRESS` | *(required)* | Pinned SWORN contract address — `0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd` as of the last deploy; re-set after every redeploy (the address rotates). |
+| `SWORN_ADDRESS` | *(required)* | Pinned SWORN contract address — `0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99` as of the last deploy; re-set after every redeploy (the address rotates). |
 | `GL_RPC_URL` | `https://rpc-bradbury.genlayer.com` | Upstream GenLayer RPC. |
 | `STATE_TTL` | `12` | Seconds a `/state/summary` snapshot is served fresh before a background refresh triggers. |
 | `DETAIL_TTL` | `5` | Same, for `/state/assertion/<id>` (detail pages poll faster). |

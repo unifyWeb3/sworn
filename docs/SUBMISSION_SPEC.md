@@ -1,4 +1,28 @@
 # SWORN — v1 Submission Engineering Specification
+
+> ## ⚠️ FROZEN v1 ARTIFACT — superseded, do not read as current specification
+>
+> This document describes the **v1 submission** and is preserved unedited as a record of
+> it. The settlement model it specifies **no longer matches the contracts**, following
+> the reviewer-requested rework.
+>
+> Specifically, everything in here about payouts is superseded:
+>
+> | this document says | actually true now |
+> |---|---|
+> | "Payouts are **settlement intents**: `claim_bond()` flips `payout_claimed`" | Claims are **per-recipient and idempotent** — `claim_asserter` / `claim_challenger` / `claim_protocol_fee`, each with its own flags. `claim_bond()` is a compatibility router. `payout_claimed` survives only as a derived field. |
+> | "GEN delivery is performed by the off-chain relayer … because GenVM `emit_transfer` is a confirmed no-op" | That finding was **retracted**. `emit_transfer` works. Delivery is **routed by verified recipient capability**: contract recipients are paid out of custody inside the claim transaction; wallets go to the relayer, which must confirm a delivery receipt before attesting. |
+> | ABI samples listing `payout_claimed` as the claim field (§ near the end) | `get_assertion()` now returns `asserter_claimed` / `challenger_claimed` / `protocol_fee_claimed`, the matching `*_pending` flags, `*_route`, `protocol_fee` and `delivery_ref`. |
+>
+> For the current model read, in order:
+> [`CONSENSUS_DESIGN.md`](CONSENSUS_DESIGN.md) (settlement + routing + the stranded-custody
+> consequence), [`BUILD.md`](BUILD.md) (how a consumer should integrate),
+> [`GENLAYER-FEEDBACK.md`](GENLAYER-FEEDBACK.md) (the runtime evidence), and
+> [`LIVE-PROOF.md`](LIVE-PROOF.md) (on-chain verification).
+>
+> The non-settlement content — trust boundaries, diagrams, documentation structure — is
+> still broadly accurate, but **verify against the contracts before relying on any of it.**
+
 ### Documentation, diagrams, trust-boundary explanation, and the Truth Receipt UI
 ### Status: implementation brief · does not change the protocol
 
@@ -481,7 +505,7 @@ reproduction instructions:
 ```json
 {
   "schema": "sworn-receipt/1",
-  "contract": "0x8666000Ef799ab17B8d7330D3fAdA060b94dF3Cd",
+  "contract": "0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99",
   "chain_id": 4221,
   "assertion": { "id": "0x…", "statement": "…", "kind": "WEB_EVENT",
                  "status": "RESOLVED_TRUE", "label": "TRUE", "reason": "…",
