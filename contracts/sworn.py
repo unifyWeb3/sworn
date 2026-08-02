@@ -98,16 +98,20 @@ _EVIDENCE_CAP = 8000
 # emitted message is applied: 'accepted' (as soon as the tx is accepted) or
 # 'finalized' (only once the tx finalizes).
 #
-# This MUST be 'accepted'. The SDK's default is 'finalized', and on Bradbury
-# finalization is not reliably reached — docs/FINALIZATION_RATE.md records that
-# statusCode 7 (FINALIZED) was never observed across an entire measurement session,
-# on transactions that did durably persist. A payout emitted `on='finalized'` is
-# therefore queued against an event that never arrives: it does not revert, and it
-# does not move GEN. That — not a broken primitive — is what produced the
-# "emit_transfer is a universal no-op" conclusion previously recorded in
-# docs/GENLAYER-FEEDBACK.md. Re-probed live with a throwaway sender/receiver pair:
-# with on='accepted' the value moves in full and the receiver's __receive__ fires.
-# See docs/GENLAYER-FEEDBACK.md for the corrected finding and the probe transcript.
+# This MUST be 'accepted'. The SDK's default is 'finalized', which defers the transfer
+# until the transaction finalizes. That delivery does eventually happen — verified live,
+# the deferred transfer landed once the tx reached statusCode 7 — but finalization on
+# Bradbury is slow and gives no observable signal in the meantime: the call returns
+# success, the recipient's balance is unchanged, and nothing distinguishes "queued" from
+# "failed". A settlement claim cannot be built on that; a claim must either pay inside
+# its own transaction or not report itself as paid at all.
+#
+# The transfer-out primitive itself is NOT broken. The "emit_transfer is a universal
+# no-op" conclusion previously recorded in docs/GENLAYER-FEEDBACK.md was wrong: it
+# conflated this deferral with a broken primitive. What IS a hard failure is
+# contract -> EOA, which never pays under either `on` value even after finalization —
+# which is why payouts to wallets are routed to the relayer instead. Full probe matrix
+# and tx ids: docs/GENLAYER-FEEDBACK.md, "Phase 6".
 PAYOUT_ON = "accepted"
 
 # Phase 2: deterministic independent-search proxy (see proxy/search_proxy.md). The

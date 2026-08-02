@@ -139,18 +139,24 @@ halves of that sentence are load-bearing, and both were established by direct pr
 
 | target | `on` | result |
 |---|---|---|
-| contract | `accepted` | **value moves**, recipient's `__receive__` fires |
-| contract | `finalized` | reports success, moves nothing |
-| EOA | `accepted` | reports success, moves nothing |
-| EOA | `finalized` | reports success, moves nothing |
+| contract | `accepted` | **value moves promptly**, recipient's `__receive__` fires |
+| contract | `finalized` | **delivers, but only at finalization** — slow, and invisible until then |
+| EOA | `accepted` | reports success, never pays — even after finalization |
+| EOA | `finalized` | reports success, never pays — even after finalization |
 
 So on the pinned Bradbury runner a contract *can* release custodied GEN on-chain, but
 only to another **contract**. There is no working path from a GenVM contract's balance
-to an ordinary wallet: `emit_transfer` to an EOA does not revert and does not pay. The
-corrected diagnosis matters — the earlier conclusion recorded in this repo, that
-`emit_transfer` was a universal no-op, was wrong. It is the *default delivery stage*
-(`on='finalized'`, against a finalization Bradbury does not reliably reach) that
-silently swallows transfers, plus a genuine EOA gap.
+to an ordinary wallet: `emit_transfer` to an EOA does not revert and does not pay, and
+waiting does not help — every EOA-targeted attempt reached statusCode 7 (`Finalized`)
+with the recipient balance still unchanged.
+
+The corrected diagnosis matters, and it has two parts. The earlier conclusion recorded
+in this repo — that `emit_transfer` was a universal no-op — was wrong on both counts.
+The primitive works. The *default delivery stage* (`on='finalized'`) merely defers
+delivery to finalization, which is slow here and gives no signal meanwhile, so a payout
+built on it looks broken long before it eventually lands; `PAYOUT_ON = 'accepted'`
+exists to settle inside the claim transaction instead. The genuinely unsupported case is
+contract -> EOA.
 
 ### Capability-based routing
 

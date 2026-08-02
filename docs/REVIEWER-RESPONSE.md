@@ -20,46 +20,54 @@ conclusion — that `emit_transfer` was a universal no-op — was load-bearing f
 design. **That conclusion was wrong**, and the correction is the reason on-chain release
 is now possible at all.
 
-Two throwaway contracts pinned to the *same* runner SWORN uses, balances read before and
-after every call, never trusting an `ACCEPTED` status:
+Two throwaway contracts pinned to the *same* runner SWORN uses. All figures below are
+**fully-settled** values, re-read after every transaction reached statusCode 7
+(`Finalized`) — never trusting an `ACCEPTED` status. That distinction matters: our own
+first pass read balances ~8s after `ACCEPTED` and drew two wrong conclusions from it,
+which we then had to correct.
 
-| # | mechanism | target | `on` | sender Δ | recipient Δ | verdict |
-|---|---|---|---|---|---|---|
-| A1 | `emit_transfer` | contract | `accepted` | −0.005000 | **+0.005000** | **pays** |
-| A2 | `emit_transfer` | contract | `finalized` | 0 | 0 | silent no-op |
-| B1 | `emit_transfer` | EOA | `accepted` | 0 | 0 | silent no-op |
-| B2 | `emit_transfer` | EOA | `finalized` | 0 | 0 | silent no-op |
-| C1 | pull → `gl.message.sender_address` | EOA | `accepted` | 0 | 0 | silent no-op |
-| D1 | `emit(value=…).fund()` | contract | `accepted` | −0.005000 | **+0.005000** | **pays** |
-| E1 | `emit_transfer` | third-party EOA | `accepted` | 0 | **0** | silent no-op |
+| # | mechanism | target | `on` | recipient Δ (settled) | verdict |
+|---|---|---|---|---|---|
+| A1 | `emit_transfer` | contract | `accepted` | **+0.005000** | **pays, promptly** |
+| A2 | `emit_transfer` | contract | `finalized` | **+0.005000** | **pays, only at finalization** |
+| D1 | `emit(value=…).fund()` | contract | `accepted` | **+0.005000** | **pays** |
+| B1 | `emit_transfer` | EOA | `accepted` | 0 | never pays |
+| B2 | `emit_transfer` | EOA | `finalized` | 0 | never pays |
+| C1 | pull → `gl.message.sender_address` | EOA | `accepted` | 0 | never pays |
+| E1 | `emit_transfer` | third-party EOA | `accepted` | **0** | never pays |
 
-A1 is unambiguous: the receiver's `__receive__` counter went `0 → 1` and its balance
-rose by exactly the transferred amount. E1 targeted a wallet that was *not* the
-transaction sender, so gas cannot confound it: that address read
-`2.0041238737641955 GEN` before the call and `2.0041238737641955 GEN` after.
+The ledger reconciles exactly: sender funded 0.06 GEN, 0.025 GEN out, five deliveries,
+receiver balance 0.025 GEN, `__receive__` counter 4. E1 targeted a wallet that was *not*
+the transaction sender, so gas cannot confound it: that address read
+`2.0041238737641955 GEN` before the call and the same figure hours after.
 
 **Finding 1 — the previous no-op diagnosis was a wrong reading of a real symptom.** The
 SDK signature is `emit_transfer(*, value, on='finalized')`. `on` exists and is accepted.
-The default `'finalized'` defers the transfer to transaction finalization, and
-[`FINALIZATION_RATE.md`](FINALIZATION_RATE.md) records that statusCode 7 (`FINALIZED`)
-was never once observed across an entire measurement session — including on
-transactions that durably persisted. So the payout was queued against an event that
-never arrives: no revert, success reported, nothing moved. With `on='accepted'` the
-identical call pays.
+The default `'finalized'` defers the transfer until the transaction finalizes. It *does*
+deliver — A2 above proves it — but slowly, and with no observable pending state: the
+call reports success while the recipient's balance stays unchanged, and nothing
+distinguishes "queued" from "failed". Every prior observation window was shorter than
+finalization. With `on='accepted'` the same call pays inside the transaction, which is
+what a settlement claim requires: pay now, or don't report yourself paid.
 
-**Finding 2 — contract→EOA does not pay, by any mechanism we could find.** Both `on`
-values, plus the pull shape where the recipient calls in and value is returned to
-`gl.message.sender_address`. Contract→contract works.
+**Finding 2 — contract→EOA does not pay, by any mechanism we could find, and waiting
+does not help.** Both `on` values, plus the pull shape where the recipient calls in and
+value is returned to `gl.message.sender_address`. All of those transactions reached
+statusCode 7 with the recipient balance unchanged — a hard failure, not a deferral.
+Contract→contract works.
 
 We checked whether a newer runner closes this: SDK v0.3 adds `genlayer.chain.Account`,
 documented as able to "emit transfer messages to any address, even if there is no
 contract deployed at it". **Bradbury does not serve it** — deploying against the current
 `py-genlayer` runner id returned `ACCEPTED` and then `contract not found at address`.
 
-**Finding 3 — capability cannot be probed in-contract.** A cross-contract call to a
-code-less address is an *uncatchable trap* that reverts the whole transaction, not a
-catchable error; `.balance` succeeds for wallets and contracts alike. So a contract
-cannot ask "can I pay this address natively?" and branch on the answer.
+**Finding 3 — capability cannot be probed in-contract.** A *failing* cross-contract
+call is an uncatchable trap that reverts the whole transaction, not a catchable error;
+`try/except` around it does not help. This is broader than code-less addresses: calling
+a method that does not exist on a *real* contract reverts identically, so the two are
+indistinguishable from inside the contract. `.balance` succeeds for wallets and
+contracts alike and discriminates nothing. A contract therefore cannot ask "can I pay
+this address natively?" and branch on the answer.
 
 ---
 

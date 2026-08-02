@@ -82,9 +82,11 @@ branch is a single `elif` in `release()`.
 payouts with `on='accepted'`. Two runner facts, established by direct probe (matrix and
 tx ids in `docs/GENLAYER-FEEDBACK.md`, "Phase 6"), will bite you if you build here:
 
-1. The SDK default `on='finalized'` queues the transfer against a finalization Bradbury
-   does not reliably reach — the call reports success and moves nothing. Always pass
-   `on='accepted'` explicitly.
+1. The SDK default `on='finalized'` defers the transfer until the transaction
+   finalizes. It does eventually deliver, but slowly and with no observable signal in
+   between: the call reports success while the recipient's balance stays unchanged, and
+   nothing distinguishes "queued" from "failed". Unusable for a settlement that must
+   report itself paid. Always pass `on='accepted'` explicitly.
 2. Even with `on='accepted'`, a transfer to an **EOA** does not pay. Contract-to-contract
    transfers work; contract-to-wallet does not. If your beneficiary is a wallet, you
    cannot complete the payout from inside the contract on this runner, and you will

@@ -51,8 +51,9 @@ ST_FALSE = "RESOLVED_FALSE"
 ST_UNRESOLVABLE = "RESOLVED_UNRESOLVABLE"
 
 # Same delivery stage, and for the same reason, as contracts/sworn.py's PAYOUT_ON --
-# see the long comment there. 'finalized' (the SDK default) queues the transfer
-# against a finalization Bradbury does not reliably reach, and silently moves nothing.
+# see the long comment there. 'finalized' (the SDK default) defers the transfer until
+# the transaction finalizes, which does eventually deliver but is slow and gives no
+# observable signal meanwhile -- unusable for a settlement that must report itself paid.
 PAYOUT_ON = "accepted"
 
 

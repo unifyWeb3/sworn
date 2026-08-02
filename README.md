@@ -237,10 +237,11 @@ repo is built around, not an afterthought.
   swallow it.
 - **The earlier "`emit_transfer` is a universal no-op" finding in this repo was wrong**, and is
   corrected in [`docs/GENLAYER-FEEDBACK.md`](docs/GENLAYER-FEEDBACK.md). The SDK signature is
-  `emit_transfer(*, value, on=…)`; the default `on='finalized'` queues the transfer against a
-  finalization Bradbury does not reliably reach, so it reports success and moves nothing. With
-  `on='accepted'` the same call pays. The genuine remaining gap is contract→EOA, not the
-  primitive itself.
+  `emit_transfer(*, value, on=…)`; the default `on='finalized'` merely *defers* delivery until
+  the transaction finalizes — it does arrive, but slowly and with no observable pending state,
+  so every earlier observation window was shorter than finalization. With `on='accepted'` the
+  same call pays inside the transaction. The genuine remaining gap is contract→EOA, which never
+  pays under either setting even after finalization — not the primitive itself.
 - **Delivery is proven by balance-delta, not by a clean `ACCEPTED` poll**: winner
   **+0.039000 GEN**, loser **−0.039003 GEN**, the 0.000003 GEN difference being the relay
   transaction's own gas.
