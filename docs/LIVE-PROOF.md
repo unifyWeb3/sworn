@@ -1,5 +1,30 @@
 # Live proof — reworked settlement on Bradbury
 
+> ### ⚠️ Validation artifact — not production state
+>
+> **Assertion `0xe52443c032dd908fc1cceda41a7a677654ca4e241d23c3aa4dac8a2d90ecbedf`**
+> on SWORN `0x5609fE382AD859bb48eef92c4634253B384A09a8` carries
+> `asserter_claimed = True` with
+> `delivery_ref = 0x56e343f9850f79eb2c9d8456987833c63c7388a6595f680b4e4a00d3bbbe6e4d`
+> — **a transaction that does not exist on chain.**
+>
+> This record is **deliberately preserved**. It was produced by the pre-fix live-proof
+> driver, which attested a delivery without first confirming the transfer had landed.
+> It is the evidence for the defect described in §"The bug this run found" below, and
+> the reason `scripts/relay_payouts.py` now verifies a receipt before attesting.
+>
+> Do not read it as production state, and do not treat it as a settled payout:
+>
+> - it lives on a **throwaway proof deployment**, not on the submission contract;
+> - the deployment it belongs to (`0x5609fE38…`) exists only to produce this document;
+> - no funds were delivered against it, and the corresponding `0.005 GEN` is still in
+>   the contract's custody;
+> - it is **not** reachable from any user-facing surface — the console reads the
+>   submission deployment, not this one.
+>
+> If this repository is ever re-run end to end, this artifact should be reproduced or
+> removed deliberately, never silently inherited.
+
 Everything below was run against a fresh deployment of the reworked contracts on
 Bradbury (chain 4221), reading balances from chain. Nothing here is inferred from an
 `ACCEPTED` status.
