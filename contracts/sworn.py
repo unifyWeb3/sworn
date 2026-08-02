@@ -44,6 +44,8 @@ ERR_ALREADY_SETTLED = "[EXPECTED] already settled"
 ERR_WRONG_STATUS = "[EXPECTED] wrong status for this action"
 ERR_NOT_ADMIN = "[EXPECTED] admin only"
 ERR_NOTHING_TO_CLAIM = "[EXPECTED] nothing to claim"
+ERR_INSUFFICIENT_CUSTODY = "[EXPECTED] custodied balance below payout"
+ERR_NOT_A_PARTY = "[EXPECTED] caller is not this party to the assertion"
 ERR_RESOLVE_GATED = "[EXPECTED] resolve disabled until gate-zero confirmed"
 ERR_FORBIDDEN_TOKEN = "[EXPECTED] statement contains a forbidden token"
 ERR_NO_EVIDENCE = "[EXTERNAL] no evidence reachable"
@@ -78,6 +80,24 @@ _MAX_SOURCES = 3
 _PER_SOURCE_CAP = 3000
 _EVIDENCE_CAP = 8000
 
+# --- payout delivery stage --------------------------------------------------------
+# The runner's outbound-value primitive is a PostMessage carrying `value`
+# (ContractProxy.emit_transfer, keyword-only `value` and `on`). `on` selects WHEN the
+# emitted message is applied: 'accepted' (as soon as the tx is accepted) or
+# 'finalized' (only once the tx finalizes).
+#
+# This MUST be 'accepted'. The SDK's default is 'finalized', and on Bradbury
+# finalization is not reliably reached — docs/FINALIZATION_RATE.md records that
+# statusCode 7 (FINALIZED) was never observed across an entire measurement session,
+# on transactions that did durably persist. A payout emitted `on='finalized'` is
+# therefore queued against an event that never arrives: it does not revert, and it
+# does not move GEN. That — not a broken primitive — is what produced the
+# "emit_transfer is a universal no-op" conclusion previously recorded in
+# docs/GENLAYER-FEEDBACK.md. Re-probed live with a throwaway sender/receiver pair:
+# with on='accepted' the value moves in full and the receiver's __receive__ fires.
+# See docs/GENLAYER-FEEDBACK.md for the corrected finding and the probe transcript.
+PAYOUT_ON = "accepted"
+
 # Phase 2: deterministic independent-search proxy (see proxy/search_proxy.md). The
 # contract never holds a search-API key; the proxy holds it server-side.
 SEARCH_PROXY = "https://sworn.onrender.com/"
@@ -110,9 +130,17 @@ class Assertion:
     resolved_ts: u256
     resolve_anchor: u256        # pinned block for ONCHAIN_METRIC (Phase 3); 0 until set
     settlement_nonce: u256
-    payout_asserter: u256       # pull-payment ledger
+    # --- settlement ledger. Conservation invariant, integer-exact, for every
+    # resolved assertion:  payout_asserter + payout_challenger + protocol_fee
+    #                      == bond + challenger_bond      (see docs/CONSENSUS_DESIGN.md)
+    payout_asserter: u256
     payout_challenger: u256
-    payout_claimed: bool
+    protocol_fee: u256          # this assertion's share of self.protocol_fees
+    # Per-recipient claim flags. Each recipient claims independently and exactly
+    # once; no flag gates any other recipient's claim (ordering-independence).
+    asserter_claimed: bool
+    challenger_claimed: bool
+    protocol_fee_claimed: bool
 
 
 class Sworn(gl.Contract):
@@ -123,7 +151,8 @@ class Sworn(gl.Contract):
     challenge_fee_bps: u256          # protocol cut of a slashed bond (basis points)
     asserter_penalty_bps: u256       # asserter loss on UNRESOLVABLE (basis points)
     id_nonce: u256
-    protocol_fees: u256
+    protocol_fees: u256              # accrued and NOT yet withdrawn
+    protocol_fees_claimed: u256      # cumulative withdrawn (accrued == this + protocol_fees)
     assertions: TreeMap[str, Assertion]
     assertion_ids: DynArray[str]
     by_ref: TreeMap[str, str]        # ref_hash -> assertion_id
@@ -139,6 +168,7 @@ class Sworn(gl.Contract):
         self.asserter_penalty_bps = u256(1000)        # 10% asserter loss on UNRESOLVABLE
         self.id_nonce = u256(0)
         self.protocol_fees = u256(0)
+        self.protocol_fees_claimed = u256(0)
 
     # ====================================================================== #
     #  helpers (all deterministic)                                           #
@@ -266,44 +296,131 @@ class Sworn(gl.Contract):
         a.reason = "unchallenged within window"
         a.resolved_ts = u256(self._now())
         a.payout_asserter = u256(int(a.bond))     # bond returned in full
+        a.protocol_fee = u256(0)                  # no dispute, no protocol cut
         a.settlement_nonce = u256(int(a.settlement_nonce) + 1)
         self._clear_dedup(a)
 
-    @gl.public.write
-    def claim_bond(self, assertion_id: str) -> None:
-        """Mark the caller's payout as claimed -- the settlement-intent half of a
-        non-custodial pull-payment (see _pay's docstring for why this contract can't
-        deliver native GEN itself). Idempotent: a second claim raises
-        ERR_NOTHING_TO_CLAIM. scripts/relay_payouts.py watches for payout_claimed=True
-        and is the half that actually moves GEN, from a separately funded relayer
-        wallet, via a plain L1 transaction."""
+    # ====================================================================== #
+    #  settlement — separate, idempotent, per-recipient claims                #
+    # ====================================================================== #
+    #  Invariants (each is covered by tests/direct/test_claims.py):
+    #    1. IDEMPOTENCY   a second call by the same recipient raises
+    #                     ERR_NOTHING_TO_CLAIM and moves no value.
+    #    2. AUTHORIZATION only a.asserter may call claim_asserter, only
+    #                     a.challenger may call claim_challenger, only admin may
+    #                     call claim_protocol_fee. Neither party can take the
+    #                     other's share.
+    #    3. CONSERVATION  payout_asserter + payout_challenger + protocol_fee
+    #                     == bond + challenger_bond, integer-exact, for every
+    #                     resolved assertion and every label.
+    #    4. ORDERING      claims may be made in any order, at any time after
+    #                     resolution; no claim blocks or consumes another.
+    #    5. PRE-RESOLUTION a claim on PENDING / CHALLENGED / RESOLVING raises
+    #                     ERR_WRONG_STATUS and moves nothing.
+    #
+    #  Ordering discipline: every claim performs the transfer FIRST and sets its
+    #  flag only afterwards. A failed transfer raises, and a raise reverts the
+    #  whole GenLayer transaction — storage mutation included — so a claim can
+    #  never be recorded against a payment that did not happen.
+
+    def _resolved_assertion(self, assertion_id: str) -> Assertion:
         a = self.assertions.get(assertion_id)
         if a is None:
             raise gl.vm.UserError(ERR_NOT_FOUND)
         if a.status not in (ST_TRUE, ST_FALSE, ST_UNRESOLVABLE):
-            raise gl.vm.UserError(ERR_WRONG_STATUS)
-        if a.payout_claimed:
+            raise gl.vm.UserError(ERR_WRONG_STATUS)      # invariant 5
+        return a
+
+    def _pay(self, to_hex: str, amount: int) -> None:
+        """Release `amount` of custodied GEN to `to_hex`. The single outbound-value
+        seam in this contract — every claim goes through here.
+
+        Bonds are custodied for real: swear()/challenge() are `.payable` and the
+        contract's on-chain balance grows by exactly the bonds paid in. This releases
+        them back out via the pinned runner's only outbound-value primitive, a
+        PostMessage carrying `value` (SDK: ContractProxy.emit_transfer, keyword-only
+        `value` and `on`). PAYOUT_ON records which delivery stage we ask for; see its
+        definition for why.
+
+        Raises rather than returning a status: the caller sets its claimed-flag only
+        after this returns, so a revert here leaves the claim unrecorded and retryable.
+        """
+        if amount <= 0:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
+        if int(self.balance) < amount:
+            # Custody accounting is off — refuse loudly rather than record a claim
+            # against money the contract does not hold.
+            raise gl.vm.UserError(ERR_INSUFFICIENT_CUSTODY)
+        gl.get_contract_at(Address(to_hex)).emit_transfer(value=u256(amount), on=PAYOUT_ON)
+
+    @gl.public.write
+    def claim_asserter(self, assertion_id: str) -> None:
+        """Release the asserter's settled payout. Callable only by the asserter,
+        only after resolution, and exactly once."""
+        a = self._resolved_assertion(assertion_id)
+        if gl.message.sender_address.as_hex != a.asserter:
+            raise gl.vm.UserError(ERR_NOT_A_PARTY)       # invariant 2
+        if a.asserter_claimed:
+            raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)  # invariant 1
+        self._pay(a.asserter, int(a.payout_asserter))
+        a.asserter_claimed = True
+
+    @gl.public.write
+    def claim_challenger(self, assertion_id: str) -> None:
+        """Release the challenger's settled payout. Callable only by the challenger,
+        only after resolution, and exactly once."""
+        a = self._resolved_assertion(assertion_id)
+        if a.challenger == "" or gl.message.sender_address.as_hex != a.challenger:
+            raise gl.vm.UserError(ERR_NOT_A_PARTY)       # invariant 2
+        if a.challenger_claimed:
+            raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)  # invariant 1
+        self._pay(a.challenger, int(a.payout_challenger))
+        a.challenger_claimed = True
+
+    @gl.public.write
+    def claim_protocol_fee(self, assertion_id: str) -> None:
+        """Withdraw this assertion's protocol cut to the admin. Admin-only, once.
+
+        Fee accounting: resolve() adds each assertion's cut to self.protocol_fees,
+        which therefore means *accrued and not yet withdrawn*. Withdrawing moves the
+        amount to self.protocol_fees_claimed, so total accrued is always
+        protocol_fees + protocol_fees_claimed and no assertion is counted twice.
+        """
+        self._require_admin()                            # invariant 2
+        a = self._resolved_assertion(assertion_id)
+        if a.protocol_fee_claimed:
+            raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)  # invariant 1
+        amt = int(a.protocol_fee)
+        if amt <= 0 or int(self.protocol_fees) < amt:
+            raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
+        self._pay(self.admin.as_hex, amt)
+        a.protocol_fee_claimed = True
+        self.protocol_fees = u256(int(self.protocol_fees) - amt)
+        self.protocol_fees_claimed = u256(int(self.protocol_fees_claimed) + amt)
+
+    @gl.public.write
+    def claim_bond(self, assertion_id: str) -> None:
+        """Compatibility entry point: routes the caller to their own claim(s).
+
+        Kept so existing scripts and the frontend keep working after claims were split
+        per recipient. It is a router only — it holds no state of its own and adds no
+        authority: everything it can do, claim_asserter/claim_challenger can do
+        directly. An address that is both asserter and challenger (self-challenge, as
+        the live smoke tests do) claims both sides here, each still exactly once.
+        """
+        a = self._resolved_assertion(assertion_id)
         who = gl.message.sender_address.as_hex
-        amt = 0
-        if who == a.asserter:
-            amt += int(a.payout_asserter)
-        if who == a.challenger:
-            amt += int(a.payout_challenger)
-        if amt <= 0:
+        if who != a.asserter and who != a.challenger:
+            raise gl.vm.UserError(ERR_NOT_A_PARTY)
+        claimed_any = False
+        if who == a.asserter and not a.asserter_claimed and int(a.payout_asserter) > 0:
+            self.claim_asserter(assertion_id)
+            claimed_any = True
+        if who == a.challenger and not a.challenger_claimed and int(a.payout_challenger) > 0:
+            self.claim_challenger(assertion_id)
+            claimed_any = True
+        if not claimed_any:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
-        a.payout_claimed = True
-        # No on-chain transfer here -- see docs/GENLAYER-FEEDBACK.md: ContractProxy.
-        # emit_transfer(value=...) (genlayer.py.eth.generate.ContractProxy, the real
-        # API, confirmed against SDK source) does not revert but also does not move
-        # GEN on this pinned Bradbury runner, for EOA *or* contract targets -- verified
-        # live with a throwaway sender/receiver contract pair. claim_bond() is the
-        # settlement-intent half of a non-custodial pull-payment; scripts/relay_payouts.py
-        # is the half that actually delivers GEN, via a plain L1 transaction from a
-        # separately funded relayer wallet (confirmed working: a raw signed tx moved
-        # value instantly). The bonds this contract custodies (swear/challenge value=)
-        # are real and held correctly, but currently cannot be paid out *from the
-        # contract itself* -- the relayer wallet needs its own GEN.
 
     def _clear_dedup(self, a: Assertion) -> None:
         canon = self._canonical(base64.b64decode(a.statement_b64).decode("utf-8"))
@@ -343,6 +460,20 @@ class Sworn(gl.Contract):
         a.resolved_ts = u256(self._now())
         a.settlement_nonce = u256(int(a.settlement_nonce) + 1)
 
+        self._settle(a, label)
+        self._clear_dedup(a)
+
+    def _settle(self, a: Assertion, label: str) -> None:
+        """Deterministic settlement: slash, split, record the per-recipient payouts.
+
+        The slash math is unchanged from the original inline body of resolve() — this
+        is an extraction, not a redesign. It is a separate method so the settlement
+        arithmetic can be driven directly (with a chosen label) by
+        tests/direct/test_claims.py, which asserts the conservation identity
+        payout_asserter + payout_challenger + protocol_fee == bond + challenger_bond
+        for every label. resolve() remains the only caller in production and still
+        decides `label` through consensus.
+        """
         bond = int(a.bond)
         cbond = int(a.challenger_bond)
         fee_bps = int(self.challenge_fee_bps)
@@ -351,12 +482,14 @@ class Sworn(gl.Contract):
             a.status = ST_TRUE
             fee = cbond * fee_bps // 10000
             a.payout_asserter = u256(bond + (cbond - fee))    # winner takes loser's bond minus protocol cut
+            a.protocol_fee = u256(fee)
             self.protocol_fees = u256(int(self.protocol_fees) + fee)
             self._bump_strike(a.challenger)
         elif label == LABEL_FALSE:
             a.status = ST_FALSE
             fee = bond * fee_bps // 10000
             a.payout_challenger = u256(cbond + (bond - fee))
+            a.protocol_fee = u256(fee)
             self.protocol_fees = u256(int(self.protocol_fees) + fee)
             self._bump_strike(a.asserter)
         else:  # UNRESOLVABLE — loss-making for both; neither frivolity is free (FIX #6)
@@ -365,10 +498,9 @@ class Sworn(gl.Contract):
             cfee = cbond * fee_bps // 10000
             a.payout_asserter = u256(bond - pen)
             a.payout_challenger = u256(cbond - cfee)
+            a.protocol_fee = u256(pen + cfee)
             self.protocol_fees = u256(int(self.protocol_fees) + pen + cfee)
             self._bump_strike(a.asserter)                     # spam-asserter strike (symmetric)
-
-        self._clear_dedup(a)
 
     def _bump_strike(self, who: str) -> None:
         self.grief_strikes[who] = u256(self._strike(who) + 1)
@@ -502,8 +634,22 @@ class Sworn(gl.Contract):
             "resolved_ts": int(a.resolved_ts),
             "payout_asserter": str(int(a.payout_asserter)),
             "payout_challenger": str(int(a.payout_challenger)),
-            "payout_claimed": a.payout_claimed,
+            "protocol_fee": str(int(a.protocol_fee)),
+            "asserter_claimed": a.asserter_claimed,
+            "challenger_claimed": a.challenger_claimed,
+            "protocol_fee_claimed": a.protocol_fee_claimed,
+            # Compatibility field, derived: True once every party owed anything on
+            # this assertion has claimed. Per-recipient state lives in the three
+            # explicit flags above -- prefer those.
+            "payout_claimed": self._fully_claimed(a),
         }
+
+    def _fully_claimed(self, a: Assertion) -> bool:
+        if int(a.payout_asserter) > 0 and not a.asserter_claimed:
+            return False
+        if int(a.payout_challenger) > 0 and not a.challenger_claimed:
+            return False
+        return a.status in (ST_TRUE, ST_FALSE, ST_UNRESOLVABLE)
 
     @gl.public.view
     def dispute_summary(self, assertion_id: str) -> dict:
@@ -548,7 +694,9 @@ class Sworn(gl.Contract):
             "slashed_amount": str(slashed_amount),
             "protocol_fee": str(protocol_fee),
             "label": a.label,
-            "claimed": a.payout_claimed,
+            "claimed": self._fully_claimed(a),
+            "asserter_claimed": a.asserter_claimed,
+            "challenger_claimed": a.challenger_claimed,
         }
 
     @gl.public.view
@@ -572,7 +720,9 @@ class Sworn(gl.Contract):
             "challenge_fee_bps": int(self.challenge_fee_bps),
             "asserter_penalty_bps": int(self.asserter_penalty_bps),
             "count": len(self.assertion_ids),
-            "protocol_fees": str(int(self.protocol_fees)),
+            "protocol_fees": str(int(self.protocol_fees)),                  # accrued, unwithdrawn
+            "protocol_fees_claimed": str(int(self.protocol_fees_claimed)),  # cumulative withdrawn
+            "custodied_balance": str(int(self.balance)),
         }
 
 

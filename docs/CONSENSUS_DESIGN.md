@@ -74,12 +74,85 @@ part that makes SWORN a dispute layer and not a labeling service:
   `asserter_penalty_bps` (10% default) of their bond, the challenger loses
   `challenge_fee_bps` of theirs, both booked to `protocol_fees`. Plausible-but-
   unfalsifiable claims and reflexive challenges are both priced, not free.
-- **Payouts are a separate, proven mechanism from settlement** — `resolve()` decides
-  the label and the ledger entries deterministically and atomically; *delivering* the
-  GEN is a distinct step (`claim_bond()` records the intent, an off-chain relayer
-  delivers it — see `docs/GENLAYER-FEEDBACK.md` for why `emit_transfer` couldn't do
-  this directly). Confirmed end-to-end with a live balance-delta, not just a clean
-  `ACCEPTED` poll: winner `+0.039000 GEN`, loser `-0.039003 GEN`.
+- **Payouts are a separate step from settlement** — `resolve()` decides the label and
+  the ledger entries deterministically and atomically; *delivering* the GEN is a
+  distinct, pull-based step in which each recipient calls their own claim. What that
+  claim can deliver on-chain today is constrained by the runner: see "Delivery" below
+  and the probe matrix in `docs/GENLAYER-FEEDBACK.md`.
+
+## Settlement: separate, idempotent, per-recipient claims
+
+Bonds paid into `swear()`/`challenge()` are held by the contract for real — its
+on-chain balance grows by exactly the bonds paid in. Settlement releases them through
+three independent entry points, each callable only by its own recipient and each
+effective exactly once:
+
+| entry point | caller | releases | idempotency flag |
+|---|---|---|---|
+| `claim_asserter(id)` | `a.asserter` | `payout_asserter` | `asserter_claimed` |
+| `claim_challenger(id)` | `a.challenger` | `payout_challenger` | `challenger_claimed` |
+| `claim_protocol_fee(id)` | `admin` | `protocol_fee` | `protocol_fee_claimed` |
+
+`claim_bond(id)` is retained as a thin compatibility router that dispatches the caller
+to their own claim(s); it holds no state and grants no authority of its own.
+
+Five invariants hold, and each is covered by `tests/direct/test_claims.py`:
+
+1. **Idempotency** — a second call by the same recipient raises
+   `[EXPECTED] nothing to claim` and moves no value. No path allows double payment,
+   including mixing `claim_bond()` with the direct claims.
+2. **Authorization** — a non-party raises
+   `[EXPECTED] caller is not this party to the assertion`. The asserter cannot claim
+   the challenger's share, or vice versa; the fee is admin-only.
+3. **Conservation** — for every resolved assertion, integer-exact and float-free:
+
+   ```
+   payout_asserter + payout_challenger + protocol_fee == bond + challenger_bond
+   ```
+
+   This was verified against the existing slash math rather than imposed on it, and it
+   already held on all four settlement paths — `TRUE`, `FALSE`, `UNRESOLVABLE`, and the
+   optimistic `finalize_unchallenged` path (where `challenger_bond` and the fee are
+   both zero and the bond is returned whole). No arithmetic was changed to make it
+   hold, and there is no discrepancy to report. Consequence: once every owed party has
+   claimed, the contract's custodied balance for that assertion is exactly zero.
+4. **Ordering-independence** — claims may be made in any order, by either party, at
+   any time after resolution. Neither blocks or consumes the other. `UNRESOLVABLE` is
+   the case with teeth here, since both sides are owed at once.
+5. **Pre-resolution** — any claim against `PENDING` / `CHALLENGED` / `RESOLVING`
+   raises `[EXPECTED] wrong status for this action` and moves nothing.
+
+**Ordering discipline.** Every claim performs the transfer first and sets its flag
+afterwards, and a raise reverts the whole transaction — storage mutation included — so
+a claim can never be recorded against a payment that did not happen. If the contract's
+balance would not cover a payout it refuses loudly with
+`[EXPECTED] custodied balance below payout` rather than recording a claim.
+
+**Fee accounting.** `self.protocol_fees` means *accrued and not yet withdrawn*.
+Withdrawing moves the amount into `self.protocol_fees_claimed`, so total accrued is
+always `protocol_fees + protocol_fees_claimed` and no assertion's fee is counted twice.
+
+**Delivery — what the runner actually permits.** `_pay()` is the single outbound-value
+seam, and it emits with `on='accepted'`, not the SDK default `on='finalized'`. Both
+halves of that sentence are load-bearing, and both were established by direct probe
+(full matrix and tx ids in `docs/GENLAYER-FEEDBACK.md`, "Phase 6"):
+
+| target | `on` | result |
+|---|---|---|
+| contract | `accepted` | **value moves**, recipient's `__receive__` fires |
+| contract | `finalized` | reports success, moves nothing |
+| EOA | `accepted` | reports success, moves nothing |
+| EOA | `finalized` | reports success, moves nothing |
+
+So on the pinned Bradbury runner a contract *can* release custodied GEN on-chain, but
+only to another **contract**. There is no working path from a GenVM contract's balance
+to an ordinary wallet: `emit_transfer` to an EOA does not revert and does not pay.
+Since SWORN's asserters and challengers are wallets, on-chain release cannot by itself
+complete a bond payout today. This is a runner limitation, not a contract design
+choice, and the corrected diagnosis matters — the earlier conclusion recorded in this
+repo, that `emit_transfer` was a universal no-op, was wrong. It is the *default
+delivery stage* (`on='finalized'`, against a finalization Bradbury does not reliably
+reach) that silently swallows transfers, plus a genuine EOA gap.
 
 ## Determinism sandwich
 

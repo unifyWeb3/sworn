@@ -1,14 +1,25 @@
 # { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
 """consumer_escrow.py -- a minimal proof that any contract can gate its own value on
 a sworn, dispute-tested fact. Deposit GEN tied to a SWORN assertion_id and a
-beneficiary; release() reads SWORN's read_truth() and settles to the beneficiary
-only if the claim resolved TRUE, otherwise back to the depositor.
+beneficiary; release() reads SWORN's read_truth() and settles the custodied GEN
+on-chain: to the beneficiary if the claim resolved TRUE, back to the depositor if it
+resolved FALSE or UNRESOLVABLE.
 
-Like SWORN itself, this contract cannot deliver native GEN from its own custodied
-balance -- emit_transfer is confirmed broken on this runner (see
-docs/GENLAYER-FEEDBACK.md), a structural limitation of the runner, not something
-specific to SWORN. So release() records a settlement intent (settled + outcome);
-delivery is the same non-custodial relayer pattern, via scripts/consumer_smoke.py.
+THE WAIT STATE IS THE POINT. An assertion that is still PENDING, CHALLENGED or
+RESOLVING has no settled truth yet, and a consumer that treats "not true yet" as
+"false" would hand a permanent refund to the depositor while the dispute is still
+running -- the asserter could be entirely right and the beneficiary would still be
+paid out from under. release() therefore distinguishes three outcomes, not two:
+
+    found:false              -> ERR_TRUTH_NOT_FOUND   (nothing to settle against)
+    resolved:false           -> ERR_NOT_YET_RESOLVED  (WAIT -- no state change)
+    RESOLVED_TRUE            -> release to beneficiary
+    RESOLVED_FALSE           -> refund depositor
+    RESOLVED_UNRESOLVABLE    -> refund depositor      (documented in docs/BUILD.md)
+
+A release() that lands in the wait state raises, which reverts the whole transaction:
+the escrow is left byte-for-byte as it was and stays callable, so the same escrow can
+simply be released again once SWORN settles.
 """
 from genlayer import *
 from genlayer.py.keccak import Keccak256
@@ -19,9 +30,23 @@ ERR_ALREADY_SETTLED = "[EXPECTED] already settled"
 ERR_BAD_INPUT = "[EXPECTED] invalid deposit input"
 ERR_CROSS_CALL_FAILED = "[EXTERNAL] sworn read_truth call failed"
 ERR_BAD_TRUTH_SHAPE = "[EXTERNAL] sworn read_truth returned unexpected shape"
+ERR_TRUTH_NOT_FOUND = "[EXPECTED] no such sworn assertion"
+# Distinct from ERR_TRUTH_NOT_FOUND on purpose: the caller must be able to tell
+# "wait, the dispute is still running" apart from "denied / nothing to settle".
+ERR_NOT_YET_RESOLVED = "[EXPECTED] sworn truth not yet resolved"
+ERR_INSUFFICIENT_CUSTODY = "[EXPECTED] custodied balance below escrow amount"
 
 OUTCOME_RELEASED = "RELEASED"
 OUTCOME_REFUNDED = "REFUNDED"
+
+ST_TRUE = "RESOLVED_TRUE"
+ST_FALSE = "RESOLVED_FALSE"
+ST_UNRESOLVABLE = "RESOLVED_UNRESOLVABLE"
+
+# Same delivery stage, and for the same reason, as contracts/sworn.py's PAYOUT_ON --
+# see the long comment there. 'finalized' (the SDK default) queues the transfer
+# against a finalization Bradbury does not reliably reach, and silently moves nothing.
+PAYOUT_ON = "accepted"
 
 
 @gl.contract_interface
@@ -74,8 +99,22 @@ class ConsumerEscrow(gl.Contract):
         e.outcome = ""
         return eid
 
+    def _pay(self, to_hex: str, amount: int) -> None:
+        """Release `amount` of custodied GEN. The single outbound-value seam here."""
+        if amount <= 0:
+            raise gl.vm.UserError(ERR_BAD_INPUT)
+        if int(self.balance) < amount:
+            raise gl.vm.UserError(ERR_INSUFFICIENT_CUSTODY)
+        gl.get_contract_at(Address(to_hex)).emit_transfer(value=u256(amount), on=PAYOUT_ON)
+
     @gl.public.write
     def release(self, escrow_id: str) -> None:
+        """Settle an escrow against SWORN's verdict -- or wait, if there isn't one yet.
+
+        Every early-exit below happens BEFORE any state mutation and BEFORE any value
+        moves, so an escrow that is not yet settleable is left exactly as it was and
+        remains callable. Only a resolved verdict can move money, and it moves it once.
+        """
         e = self.escrows.get(escrow_id)
         if e is None:
             raise gl.vm.UserError(ERR_NOT_FOUND)
@@ -87,11 +126,34 @@ class ConsumerEscrow(gl.Contract):
             raise gl.vm.UserError(ERR_CROSS_CALL_FAILED)
         if not isinstance(truth, dict):
             raise gl.vm.UserError(ERR_BAD_TRUTH_SHAPE)
-        e.settled = True
-        if bool(truth.get("resolved", False)) and bool(truth.get("true", False)):
-            e.outcome = OUTCOME_RELEASED
+
+        if not bool(truth.get("found", False)):
+            raise gl.vm.UserError(ERR_TRUTH_NOT_FOUND)       # nothing to settle against
+
+        # THE WAIT STATE: PENDING / CHALLENGED / RESOLVING. Refusing here is the whole
+        # point -- an unresolved dispute must never be settleable in either direction.
+        if not bool(truth.get("resolved", False)):
+            raise gl.vm.UserError(ERR_NOT_YET_RESOLVED)
+
+        status = str(truth.get("status", ""))
+        if status == ST_TRUE:
+            recipient, outcome = e.beneficiary, OUTCOME_RELEASED
+        elif status == ST_FALSE or status == ST_UNRESOLVABLE:
+            # UNRESOLVABLE refunds the depositor: the escrow's condition was never
+            # affirmatively established, so the money goes back where it came from
+            # rather than to a beneficiary whose claim was never proven.
+            recipient, outcome = e.depositor, OUTCOME_REFUNDED
         else:
-            e.outcome = OUTCOME_REFUNDED
+            # resolved==True with a status we don't recognise -- refuse rather than
+            # guess a direction for someone else's money.
+            raise gl.vm.UserError(ERR_BAD_TRUTH_SHAPE)
+
+        # Transfer first, mark settled second: a failed transfer reverts the whole
+        # transaction, so the escrow is never marked settled against a payment that
+        # did not happen.
+        self._pay(recipient, int(e.amount))
+        e.settled = True
+        e.outcome = outcome
 
     @gl.public.view
     def get_escrow(self, escrow_id: str) -> dict:

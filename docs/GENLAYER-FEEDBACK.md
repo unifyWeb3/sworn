@@ -187,3 +187,73 @@ Running log of GenVM / SDK / testnet quirks hit while building SWORN, and the wo
   immediately (browsers hitting the RPC directly were never affected — a real browser's own UA
   already passes). Confirmed live: local proxy instance served genuine chain data end-to-end
   through `frontend/sworn-client.js`'s proxy-read path before this was ever deployed to Render.
+
+## Phase 6 (settlement re-probe) — the Phase-3 "universal no-op" conclusion was WRONG
+
+Re-probed from scratch before touching claim logic, because the reviewer asked for real
+on-chain custody release and the Phase-3 note above said that was impossible. It is not
+impossible — the earlier diagnosis conflated two different failures.
+
+**Method.** Two throwaway contracts pinned to the *same* runner SWORN uses
+(`py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6`): a sender funded
+with 0.06 GEN via a payable method, and a receiver with a payable `__receive__` that
+counts hits and value. Every attempt was wrapped in `try/except` that writes the
+outcome *into contract storage*, because this runner gives no legible error in the
+receipt. Balances were read before and after every single call — never trusting an
+`ACCEPTED` status, per the trap documented above.
+
+- sender   `0x85D177CFaF1AC20ab61EBAe3b5883b3B0615F616`
+- receiver `0xb66394c72f48764106BdCB0eE8dCE2E46c481A7E`
+
+**Results** (0.005 GEN per attempt):
+
+| # | mechanism | target | `on` | tx | sender Δ | recipient Δ | verdict |
+|---|---|---|---|---|---|---|---|
+| A1 | `emit_transfer` | contract | `accepted` | `0x1bf78eda…c62a04d` | −0.005000 | **+0.005000** | **PAYS** |
+| A2 | `emit_transfer` | contract | `finalized` | `0xcaa3e462…44d8bdb7` | 0 | 0 | silent no-op |
+| B1 | `emit_transfer` | EOA | `accepted` | `0xbc81a7c0…7e0504d0` | 0 | 0 | silent no-op |
+| B2 | `emit_transfer` | EOA | `finalized` | `0x7f81d870…943858b9` | 0 | 0 | silent no-op |
+| C1 | pull → `gl.message.sender_address` | EOA | `accepted` | `0x71ac010a…bb9eae4f` | 0 | 0 | silent no-op |
+| D1 | `emit(value=…).fund()` | contract | `accepted` | `0x2c4e648c…95583ae1` | −0.005000 | **+0.005000** | **PAYS** |
+| E1 | `emit_transfer` | third-party EOA | `accepted` | — | 0 | **0** | silent no-op |
+
+A1 is unambiguous: sender `0.060000 → 0.055000`, receiver `0.000000 → 0.005000`, and the
+receiver's `__receive__` counter went `0 → 1`. Value moved and the recipient executed.
+
+E1 targeted the *challenger* wallet rather than the transaction sender, so gas cannot
+confound the reading: that address sat at `2.0041238737641955 GEN` before the call and
+at `2.0041238737641955 GEN` after it. Not a rounding question — byte-identical.
+
+**Two separate findings, previously collapsed into one wrong one.**
+
+1. **`on` defaults to `'finalized'`, and that is fatal on Bradbury.** The SDK signature
+   is `emit_transfer(*, value, on='finalized')` — note `on` *does* exist and *is*
+   accepted (the Phase-3 note above claims it does not; that is incorrect, and was
+   checked against the wrong SDK generation). `'finalized'` queues the transfer against
+   transaction finalization, and `docs/FINALIZATION_RATE.md` records that statusCode 7
+   (`FINALIZED`) was never once observed across an entire measurement session, including
+   on transactions that durably persisted. So the value transfer is queued against an
+   event that never arrives. It does not revert. It reports success. It moves nothing.
+   **This, not a broken primitive, is what produced every "emit_transfer is a no-op"
+   observation in Phase 3.** With `on='accepted'` the exact same call pays.
+2. **Contract → EOA does not pay, by any mechanism tested.** `emit_transfer` to a
+   wallet, with either `on` value, and the pull shape (transferring to
+   `gl.message.sender_address` when a wallet calls in) all report success and move
+   nothing. Contract → contract works. There is no working path from a GenVM contract's
+   custodied balance back to an ordinary wallet on this runner.
+
+**Was a newer runner the answer?** v0.3 of the SDK adds `genlayer.chain.Account`, whose
+docstring says explicitly it can "emit transfer messages to any address, even if there
+is no contract deployed at it" — which reads exactly like the EOA gap being closed.
+Bradbury does not serve it: deploying a v0.3-style contract pinned to the current
+`py-genlayer` runner id (`1zr6nqk5…lqvfvwh`, computed from `runners/support/versions/
+current.nix`) returned `ACCEPTED` and then `contract not found at address` on read — the
+`ACCEPTED`-is-not-persistence trap again, this time hiding an unresolvable runner id.
+
+**Consequence for SWORN.** Bonds are custodied for real and can now genuinely be
+released on-chain — but only to a contract recipient. Because asserters and challengers
+are wallets, an on-chain-only `claim_*` would flip a claimed-flag while delivering
+nothing to the winner, which is precisely the defect under review. The two facts worth
+reporting upstream: (a) `on='finalized'` failing silently rather than reverting is a
+very expensive default given Bradbury's finalization behaviour, and (b) contract→EOA
+value transfer appears unsupported on this runner with no error surfaced either way.

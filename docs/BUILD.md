@@ -45,19 +45,51 @@ you never accidentally treat an unresolved or disputed-but-unsettled claim as co
 ## Worked example: `contracts/consumer_escrow.py`
 
 A depositor locks GEN tied to a SWORN `assertion_id` and a beneficiary. `release()`
-reads `read_truth()` and settles to the beneficiary only if the claim resolved `TRUE`;
-otherwise the deposit returns to the depositor. ~90 lines, same idioms as SWORN itself
-(`get_or_insert_default`, hex addresses, static error strings).
+reads `read_truth()` and transfers the custodied deposit on-chain. ~130 lines, same
+idioms as SWORN itself (`get_or_insert_default`, hex addresses, static error strings).
 
-**One caveat that applies to *any* contract built this way, not just SWORN**:
-`emit_transfer` (the GenVM primitive for a contract to push native GEN to an address)
-is confirmed broken/no-op on the current Bradbury runner — see
-`docs/GENLAYER-FEEDBACK.md`. So `release()` records a settlement intent
-(`settled` + `outcome`) rather than attempting a direct transfer; delivery is the same
-non-custodial relayer pattern SWORN's own `claim_bond()` uses (a separately funded
-off-chain wallet sends a plain signed L1 transaction once it sees the intent). If you
-build on SWORN today, design your own payout path the same way until GenVM's transfer
-primitive works.
+### `release()` has three outcomes, not two
+
+This is the part worth copying, and the part that is easy to get wrong. A consumer
+that treats `read_truth()` as a two-way switch — release if `resolved && true`,
+otherwise refund — will hand out a **permanent refund while the dispute is still
+running**. A `PENDING` or `CHALLENGED` assertion is not false; it is *not yet decided*,
+and an asserter who goes on to win has already lost the escrow by then.
+
+| `read_truth()` result | `release()` behaviour |
+|---|---|
+| `found: false` | raise `[EXPECTED] no such sworn assertion` — nothing to settle against |
+| `resolved: false` (`PENDING` / `CHALLENGED` / `RESOLVING`) | raise `[EXPECTED] sworn truth not yet resolved` — **wait**. No refund, no release, no state change |
+| `RESOLVED_TRUE` | transfer the deposit to the beneficiary, `outcome = RELEASED` |
+| `RESOLVED_FALSE` | refund the depositor, `outcome = REFUNDED` |
+| `RESOLVED_UNRESOLVABLE` | refund the depositor, `outcome = REFUNDED` |
+
+The wait case has its own error string, distinct from "not found", precisely so a
+polling caller can tell **"wait"** apart from **"denied"** and retry rather than give
+up. Because the wait path raises before any mutation, the whole transaction reverts and
+the escrow is left byte-for-byte as it was — it stays callable, and the same escrow id
+settles normally once SWORN resolves. `tests/direct/test_escrow_states.py` covers each
+row above plus the recovery case.
+
+**Why `RESOLVED_UNRESOLVABLE` refunds the depositor.** The escrow's condition was never
+affirmatively established. Paying a beneficiary whose claim was never proven would make
+"we couldn't tell" behave identically to "yes", which is the wrong default when the
+money isn't yours. Refunding restores the status quo instead. This is a policy choice,
+not a protocol requirement — if your use case wants the opposite (or a split), that
+branch is a single `elif` in `release()`.
+
+**Delivery stage and recipient type both matter.** Both SWORN and this escrow emit
+payouts with `on='accepted'`. Two runner facts, established by direct probe (matrix and
+tx ids in `docs/GENLAYER-FEEDBACK.md`, "Phase 6"), will bite you if you build here:
+
+1. The SDK default `on='finalized'` queues the transfer against a finalization Bradbury
+   does not reliably reach — the call reports success and moves nothing. Always pass
+   `on='accepted'` explicitly.
+2. Even with `on='accepted'`, a transfer to an **EOA** does not pay. Contract-to-contract
+   transfers work; contract-to-wallet does not. If your beneficiary is a wallet, you
+   cannot complete the payout from inside the contract on this runner, and you will
+   need an off-chain delivery step. Design for that now rather than discovering it at
+   settlement time.
 
 ## Live verification (`scripts/consumer_smoke.py`)
 

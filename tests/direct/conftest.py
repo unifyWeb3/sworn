@@ -13,13 +13,81 @@ Run (with Studio up):  pytest -q tests/direct
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "contracts"))
 
-# NOTE: importing sworn.py outside GenVM will fail on `from genlayer import *`.
-# In direct mode the GenLayer test harness loads the contract into a sim; these
-# fixtures provide the graded-difficulty evidence corpus and label oracles used by
-# the band test. Wire them to the harness's deploy/call helpers in Phase 4.
+# Importing sworn.py outside GenVM fails on `from genlayer import *` — the
+# contract-side SDK is a GenVM-only module and is not pip-installable. glstub installs
+# a minimal in-process stand-in (storage containers, message context, value custody,
+# the outbound-transfer seam, transaction atomicity) so the deterministic settlement,
+# claim and escrow paths can be driven against the REAL contract source rather than a
+# re-implemented mirror. See tests/direct/glstub.py for exactly what it does and does
+# not model. Consensus/agreement-band behaviour is NOT modelled and is covered
+# separately by test_validator_band.py and by live runs.
+import glstub  # noqa: E402
+
+glstub.install()
+
+import consumer_escrow as escrow_mod  # noqa: E402
+import sworn as sworn_mod  # noqa: E402
+
+BOND = 20_000_000_000_000_000        # 0.02 GEN, above the 0.01 default min_bond
+FUNDED = 10 ** 18                    # 1 GEN starting balance for test accounts
+
+
+@pytest.fixture
+def chain():
+    """A fresh in-process chain per test."""
+    return glstub.reset_chain()
+
+
+@pytest.fixture
+def actors(chain):
+    """Funded admin / asserter / challenger / outsider addresses."""
+    who = {name: chain.new_address(name) for name in
+           ("admin", "asserter", "challenger", "outsider", "beneficiary")}
+    for a in who.values():
+        chain.credit(a, FUNDED)
+    return who
+
+
+@pytest.fixture
+def sworn(chain, actors):
+    """A deployed Sworn contract, admin = actors['admin']."""
+    return glstub.deploy(sworn_mod.Sworn, deployer=actors["admin"], chain=chain)
+
+
+def swear_and_challenge(chain, sworn, actors, statement="The sky is blue today.",
+                        bond=BOND, cbond=BOND):
+    """Drive a real swear() + challenge() and return the assertion id."""
+    aid = chain.call(sworn, "swear", statement, "WEB_EVENT", ["https://example.com"],
+                     "", "", sender=actors["asserter"], value=bond)
+    chain.call(sworn, "challenge", aid, sender=actors["challenger"], value=cbond)
+    return aid
+
+
+def settle(chain, sworn, aid, label):
+    """Resolve an assertion to `label` using the contract's REAL settlement math.
+
+    resolve() itself is gated behind consensus (gl.vm.run_nondet), which the stub does
+    not model; _settle() is the deterministic half resolve() delegates to, so calling
+    it directly exercises the production slash/split arithmetic with a chosen label.
+    """
+    a = sworn.assertions.get(aid)
+    chain._stack.append({"sender_address": glstub.Address(glstub.ZERO_ADDR),
+                         "value": glstub.u256(0),
+                         "contract_address": sworn.address})
+    try:
+        a.label = label
+        a.resolved_ts = glstub.u256(1)
+        a.settlement_nonce = glstub.u256(int(a.settlement_nonce) + 1)
+        sworn._settle(a, label)
+    finally:
+        chain._stack.pop()
+    return a
 
 # Graded-difficulty corpus for the finalization-rate measurement (FIX #2c).
 # Each entry: (statement, source_url, expected_label, difficulty)
