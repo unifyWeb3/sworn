@@ -69,8 +69,22 @@ def save_state(state: dict) -> None:
 
 
 def send_native(relayer_client, relayer_account, to: str, amount: int) -> str:
-    """Plain signed L1 transfer -- the only way to get GEN into a wallet here."""
-    nonce = relayer_client.get_transaction_count(relayer_account.address)
+    """Plain signed L1 transfer -- the only way to get GEN into a wallet here.
+
+    Returns only once the transfer is CONFIRMED on chain with status 1. This is
+    load-bearing, not defensive: `send_raw_transaction` returning a hash does NOT mean
+    the transaction landed. A live settlement run produced a hash for a transfer that
+    was never mined (`not found` on receipt lookup, recipient balance unchanged) --
+    most likely a nonce collision with GenVM consensus transactions already in flight
+    from the same account. If we attested that hash on-chain, the contract would mark
+    the payout delivered against a transaction that does not exist, which is precisely
+    the "settled but never paid" failure this whole design exists to prevent.
+
+    So: pending nonce, wait for the receipt, verify status, and raise otherwise. Never
+    attest an unconfirmed delivery.
+    """
+    w3 = relayer_client.w3
+    nonce = w3.eth.get_transaction_count(relayer_account.address, "pending")
     tx = {
         "from": relayer_account.address,
         "to": to,
@@ -83,7 +97,13 @@ def send_native(relayer_client, relayer_account, to: str, amount: int) -> str:
     signed = relayer_account.sign_transaction(tx)
     raw = getattr(signed, "raw_transaction", None) or getattr(signed, "rawTransaction", None)
     tx_hash = relayer_client.send_raw_transaction(raw)
-    return tx_hash.hex()
+    h = tx_hash.hex() if hasattr(tx_hash, "hex") else str(tx_hash)
+    if not h.startswith("0x"):
+        h = "0x" + h
+    receipt = w3.eth.wait_for_transaction_receipt(h, timeout=180)
+    if receipt.status != 1:
+        raise RuntimeError(f"delivery tx {h} reverted (status {receipt.status}) -- not attesting")
+    return h
 
 
 def main() -> int:

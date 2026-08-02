@@ -98,20 +98,10 @@ _EVIDENCE_CAP = 8000
 # emitted message is applied: 'accepted' (as soon as the tx is accepted) or
 # 'finalized' (only once the tx finalizes).
 #
-# This MUST be 'accepted'. The SDK's default is 'finalized', which defers the transfer
-# until the transaction finalizes. That delivery does eventually happen — verified live,
-# the deferred transfer landed once the tx reached statusCode 7 — but finalization on
-# Bradbury is slow and gives no observable signal in the meantime: the call returns
-# success, the recipient's balance is unchanged, and nothing distinguishes "queued" from
-# "failed". A settlement claim cannot be built on that; a claim must either pay inside
-# its own transaction or not report itself as paid at all.
-#
-# The transfer-out primitive itself is NOT broken. The "emit_transfer is a universal
-# no-op" conclusion previously recorded in docs/GENLAYER-FEEDBACK.md was wrong: it
-# conflated this deferral with a broken primitive. What IS a hard failure is
-# contract -> EOA, which never pays under either `on` value even after finalization —
-# which is why payouts to wallets are routed to the relayer instead. Full probe matrix
-# and tx ids: docs/GENLAYER-FEEDBACK.md, "Phase 6".
+# MUST be 'accepted'. The SDK default 'finalized' defers delivery until the tx
+# finalizes -- it does arrive, but slowly and with no observable pending state, so a
+# claim built on it cannot honestly report itself paid. Contract -> EOA never pays under
+# either value. Probe matrix + tx ids: docs/GENLAYER-FEEDBACK.md "Phase 6".
 PAYOUT_ON = "accepted"
 
 # Phase 2: deterministic independent-search proxy (see proxy/search_proxy.md). The
@@ -334,25 +324,12 @@ class Sworn(gl.Contract):
     # ====================================================================== #
     #  settlement — separate, idempotent, per-recipient claims                #
     # ====================================================================== #
-    #  Invariants (each is covered by tests/direct/test_claims.py):
-    #    1. IDEMPOTENCY   a second call by the same recipient raises
-    #                     ERR_NOTHING_TO_CLAIM and moves no value.
-    #    2. AUTHORIZATION only a.asserter may call claim_asserter, only
-    #                     a.challenger may call claim_challenger, only admin may
-    #                     call claim_protocol_fee. Neither party can take the
-    #                     other's share.
-    #    3. CONSERVATION  payout_asserter + payout_challenger + protocol_fee
-    #                     == bond + challenger_bond, integer-exact, for every
-    #                     resolved assertion and every label.
-    #    4. ORDERING      claims may be made in any order, at any time after
-    #                     resolution; no claim blocks or consumes another.
-    #    5. PRE-RESOLUTION a claim on PENDING / CHALLENGED / RESOLVING raises
-    #                     ERR_WRONG_STATUS and moves nothing.
-    #
-    #  Ordering discipline: every claim performs the transfer FIRST and sets its
-    #  flag only afterwards. A failed transfer raises, and a raise reverts the
-    #  whole GenLayer transaction — storage mutation included — so a claim can
-    #  never be recorded against a payment that did not happen.
+    #  Five invariants, all covered by tests/direct/test_claims.py and documented in
+    #  docs/CONSENSUS_DESIGN.md: idempotency, authorization, conservation
+    #  (payout_asserter + payout_challenger + protocol_fee == bond + challenger_bond),
+    #  ordering-independence, and nothing claimable before resolution.
+    #  Every claim transfers FIRST and flags after; a raise reverts the whole tx, so a
+    #  claim can never be recorded against a payment that did not happen.
 
     def _resolved_assertion(self, assertion_id: str) -> Assertion:
         a = self.assertions.get(assertion_id)
@@ -365,16 +342,9 @@ class Sworn(gl.Contract):
     def _pay(self, to_hex: str, amount: int) -> None:
         """Release `amount` of custodied GEN natively. The single outbound-value seam.
 
-        Bonds are custodied for real: swear()/challenge() are `.payable` and the
-        contract's on-chain balance grows by exactly the bonds paid in. This releases
-        them back out via the pinned runner's only outbound-value primitive, a
-        PostMessage carrying `value` (SDK: ContractProxy.emit_transfer, keyword-only
-        `value` and `on`). PAYOUT_ON records which delivery stage we ask for.
-
-        Only ever called for a recipient in `payout_onchain` — a native transfer to an
-        address without code is a silent no-op on this runner (probe matrix in
-        docs/GENLAYER-FEEDBACK.md), so calling it unrouted would be exactly the
-        "claimed but never paid" defect this design exists to prevent.
+        Only ever called for a recipient in `payout_onchain`: a native transfer to an
+        address without code is a silent no-op here, so calling it unrouted would be
+        exactly the "claimed but never paid" defect this design prevents.
         """
         if amount <= 0:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
@@ -387,26 +357,17 @@ class Sworn(gl.Contract):
     def _route_of(self, to_hex: str) -> str:
         """Which delivery mechanism this recipient gets. Deterministic, storage-only.
 
-        Registry hit -> ONCHAIN (the address proved it has code, and contract-to-contract
-        native transfer is verified working). Otherwise RELAYER — the safe default,
-        because assuming ONCHAIN wrongly would burn the claim as settled while moving
-        nothing, whereas assuming RELAYER wrongly only costs an extra attestation step.
-
-        Note this is a *registry* lookup and not a probe on purpose: a cross-contract
-        call to an address with no code is an uncatchable trap on this runner that
-        reverts the whole transaction (see docs/GENLAYER-FEEDBACK.md, "Phase 6b"), so
-        capability cannot be tested in-line — only declared by an address that proved
-        it.
+        Registry hit -> ONCHAIN; otherwise RELAYER, the safe default: assuming ONCHAIN
+        wrongly burns the claim as settled while moving nothing, assuming RELAYER
+        wrongly only costs an attestation step. A lookup rather than a probe because
+        capability cannot be probed here (GENLAYER-FEEDBACK "6b").
         """
         return ROUTE_ONCHAIN if self.payout_onchain.get(to_hex, False) else ROUTE_RELAYER
 
     def _deliver(self, to_hex: str, amount: int) -> bool:
-        """Deliver `amount` to `to_hex` by its verified route.
-
-        Returns True iff the value left custody in THIS transaction (route ONCHAIN).
-        Returns False iff the payout is routed off-chain and is therefore NOT yet
-        delivered — the caller must record it as pending, never as claimed.
-        """
+        """Deliver `amount` by its verified route. True iff the value left custody in
+        THIS transaction; False means routed off-chain and NOT yet delivered, so the
+        caller must record it pending, never claimed."""
         if amount <= 0:
             raise gl.vm.UserError(ERR_NOTHING_TO_CLAIM)
         if int(self.balance) < amount:
@@ -420,22 +381,11 @@ class Sworn(gl.Contract):
     def register_onchain_recipient(self) -> None:
         """Declare that the CALLER can receive a native on-chain transfer.
 
-        The proof is `sender_address != origin_address`. `origin_address` is the EOA
-        that signed the transaction; `sender_address` is whoever made *this* call. They
-        differ only when the call arrived from inside another contract's execution —
-        which an ordinary wallet cannot do. So an address reaching this line with the
-        two differing has demonstrably executed code, and a native transfer to it will
-        land. A wallet calling this directly has sender == origin and is rejected: it
-        must NOT be able to talk itself onto a route that would silently swallow its
-        own payout.
-
-        This indirection exists because capability cannot be probed on this runner — a
-        cross-contract call to a code-less address is an uncatchable trap that reverts
-        the whole transaction (docs/GENLAYER-FEEDBACK.md, "Phase 6b"). Registration by
-        proven call origin is the only capability evidence available.
-
-        Contracts settling against SWORN — escrows, vaults, treasuries — call this once
-        (from their own code) and are paid natively out of custody from then on.
+        Proof is sender_address != origin_address: they differ only for an internal
+        call, which a wallet cannot originate, so the caller has demonstrably executed
+        code. A wallet calling directly is rejected -- it must not route its own payout
+        into a transfer this runner would swallow. Capability cannot be probed instead:
+        a failing cross-contract call is an uncatchable trap (GENLAYER-FEEDBACK "6b").
         """
         if gl.message.sender_address == gl.message.origin_address:
             raise gl.vm.UserError(ERR_NOT_A_CONTRACT)
@@ -461,12 +411,10 @@ class Sworn(gl.Contract):
 
     @gl.public.write
     def claim_asserter(self, assertion_id: str) -> None:
-        """Release the asserter's settled payout. Callable only by the asserter,
-        only after resolution, and exactly once.
+        """Release the asserter's payout. Asserter-only, post-resolution, once.
 
-        Marked *claimed* only if the payout left custody in this transaction; a payout
-        routed off-chain is marked *pending* and becomes claimed only when the relayer
-        attests delivery via confirm_delivery(). Either flag blocks a second claim.
+        Marked claimed only if the payout left custody in this transaction; routed
+        off-chain it is marked pending until confirm_delivery(). Either blocks a reclaim.
         """
         a = self._resolved_assertion(assertion_id)
         if gl.message.sender_address.as_hex != a.asserter:
@@ -496,11 +444,9 @@ class Sworn(gl.Contract):
     def claim_protocol_fee(self, assertion_id: str) -> None:
         """Withdraw this assertion's protocol cut to the admin. Admin-only, once.
 
-        Fee accounting: resolve() adds each assertion's cut to self.protocol_fees,
-        which therefore means *accrued and not yet withdrawn*. The move into
-        self.protocol_fees_claimed happens on DELIVERY, not on request, so total
-        accrued is always protocol_fees + protocol_fees_claimed, no assertion is
-        counted twice, and a fee awaiting off-chain delivery still reads as owed.
+        protocol_fees means accrued-and-unwithdrawn; the move into
+        protocol_fees_claimed happens on DELIVERY, not on request, so a fee awaiting
+        off-chain delivery still reads as owed and nothing is counted twice.
         """
         self._require_admin()                            # invariant 2
         a = self._resolved_assertion(assertion_id)
@@ -524,12 +470,9 @@ class Sworn(gl.Contract):
     def confirm_delivery(self, assertion_id: str, party: str, ref: str) -> None:
         """Relayer attestation: mark a pending off-chain payout as actually delivered.
 
-        This is the second half of the RELAYER route and the reason a relayer-routed
-        claim is never marked complete on request. `ref` is the delivering L1
-        transaction hash, recorded so the attestation is auditable rather than a bare
-        boolean. Only the address in `self.relayer` may call it, and only against a
-        payout that is genuinely pending — attesting twice, or attesting a payout that
-        was already settled on-chain, raises.
+        `ref` is the delivering L1 tx hash, so the attestation is auditable rather than a
+        bare boolean. Relayer-only, and only against a genuinely pending payout --
+        attesting twice, or attesting one already settled on-chain, raises.
         """
         self._require_relayer()
         a = self._resolved_assertion(assertion_id)
@@ -556,11 +499,9 @@ class Sworn(gl.Contract):
     def claim_bond(self, assertion_id: str) -> None:
         """Compatibility entry point: routes the caller to their own claim(s).
 
-        Kept so existing scripts and the frontend keep working after claims were split
-        per recipient. It is a router only — it holds no state of its own and adds no
-        authority: everything it can do, claim_asserter/claim_challenger can do
-        directly. An address that is both asserter and challenger (self-challenge, as
-        the live smoke tests do) claims both sides here, each still exactly once.
+        Router only -- no state, no authority beyond what claim_asserter/claim_challenger
+        already grant. An address that is both parties (self-challenge) claims both
+        sides here, each still exactly once.
         """
         a = self._resolved_assertion(assertion_id)
         who = gl.message.sender_address.as_hex
@@ -622,13 +563,10 @@ class Sworn(gl.Contract):
     def _settle(self, a: Assertion, label: str) -> None:
         """Deterministic settlement: slash, split, record the per-recipient payouts.
 
-        The slash math is unchanged from the original inline body of resolve() — this
-        is an extraction, not a redesign. It is a separate method so the settlement
-        arithmetic can be driven directly (with a chosen label) by
-        tests/direct/test_claims.py, which asserts the conservation identity
-        payout_asserter + payout_challenger + protocol_fee == bond + challenger_bond
-        for every label. resolve() remains the only caller in production and still
-        decides `label` through consensus.
+        Extraction, not redesign -- the slash math is unchanged from resolve()'s original
+        inline body. Separate so tests/direct/test_claims.py can drive it with a chosen
+        label and assert the conservation identity. resolve() is the only production
+        caller and still decides `label` through consensus.
         """
         bond = int(a.bond)
         cbond = int(a.challenger_bond)
