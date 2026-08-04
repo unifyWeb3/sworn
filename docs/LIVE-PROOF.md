@@ -196,3 +196,69 @@ escrow  0x7DDFac5e…9E4Bf57  balance 0.008000 GEN
 - sworn: three assertions; the vault's `0.005` was released on-chain, the wallet's
   `0.005` and the escrow-test assertion's `0.005` remain in custody → `0.010` ✓
 - escrow: two deposits of `0.004` → `0.008`, both undelivered (wallet beneficiary) ✓
+
+---
+
+# Addendum — 2026-08-03: the relayer delivery leg, on the published deployment
+
+> **Different contract from everything above.** Every address and hash in the sections
+> preceding this line belongs to the throwaway proof deployment SWORN
+> `0x5609fE382AD859bb48eef92c4634253B384A09a8`. Everything in this addendum belongs to
+> the **published submission deployment** SWORN
+> [`0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99`](https://explorer-bradbury.genlayer.com/address/0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99)
+> — the address the README badge, `deploy/sworn.deployment.json` and the console all
+> point at. Do not read the two runs as one continuous ledger.
+
+The main run above could not exercise the `RELAYER` route's delivery leg: plain L1
+transfers were not being mined on Bradbury at the time. That left it, in the words of
+`docs/RESUBMISSION-AUDIT.md` N4, *"the one path in the settlement story with no live
+evidence behind it."*
+
+It was re-run on **2026-08-03** once the network settled. It worked.
+
+| | |
+|---|---|
+| contract | SWORN `0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99` (published) |
+| assertion | `0x11e1fa7902646a2f729359975f24322c9d0cfcb10c59c4badf894a67ce92f9fa` |
+| status | `RESOLVED_TRUE`, bond `0.020000 GEN` per side |
+| delivery tx (L1) | [`0xcb58cda1…d0e6a271`](https://explorer-bradbury.genlayer.com/tx/0xcb58cda188b9d47eb7dd6bd572a4535bce358e6b855522ffa32e3f82d0e6a271) — mined, `status 0x1`, value **0.039000 GEN** |
+| attestation tx | [`0xae0d7ff3…992a5691`](https://explorer-bradbury.genlayer.com/tx/0xae0d7ff3791a05eed44b0e58399e6dddba9c23256115d32c0322d877992a5691) — **Finalized** (statusCode 7) |
+
+Read back from the published contract, not inferred from transaction status:
+
+```
+asserter_claimed   = True
+asserter_pending   = False
+delivery_ref       = 0xcb58cda188b9d47eb7dd6bd572a4535bce358e6b855522ffa32e3f82d0e6a271
+```
+
+`0.039` is the arithmetic the contract intends: two `0.020` bonds, minus the 2.5%
+protocol fee.
+
+## What this does and does not prove
+
+**It proves the attestation is now backed by a real transaction.** `delivery_ref` resolves
+to a transaction that exists, was mined, and succeeded. Set that against the artifact at
+the top of this document — assertion `0xe52443c0…` on the *old* deployment, whose
+`delivery_ref = 0x56e343f9…` points at nothing at all. Same field, same code path, and
+the difference between them is the receipt check that `scripts/relay_payouts.py::send_native`
+now performs before it will attest: pending nonce, `wait_for_transaction_receipt`, require
+`status == 1`, raise otherwise. That check is what closed the gap.
+
+**It proves plain L1 transfers mine again on Bradbury.** The condition that blocked the
+main run was transient network congestion, not a defect in this code and not a permanent
+property of the chain.
+
+**It is not an independent-recipient payout, and no balance delta evidences it.** On this
+assertion the asserter, the challenger and the relayer are all the same account,
+`0x3211d1419709682b81c53CC51cb63622E25488d3`. The delivery transaction's `from` and `to`
+are therefore identical — the account paid itself, and its net position moved by gas
+alone. This run exercises the **mechanism** end to end (resolve → route to `RELAYER` →
+send → confirm receipt → attest → contract reads delivered); it does **not** demonstrate
+value crossing between two parties. A two-party run needs a fresh assertion with a
+distinct challenger, and has not been performed on this deployment.
+
+**Provenance.** The hashes above come from the relayer's local `scripts/.relay_state.json`,
+which is gitignored and therefore not part of this repository — which is exactly why every
+one of them is verified here by reading the chain and the contract back, rather than by
+trusting that file. The same rule the relayer must follow applies to its own bookkeeping.

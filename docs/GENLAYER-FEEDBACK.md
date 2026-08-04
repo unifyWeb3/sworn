@@ -146,6 +146,16 @@ Running log of GenVM / SDK / testnet quirks hit while building SWORN, and the wo
   no polling needed) and moves the exact GEN amount. This is a real, fundamental difference
   from GenVM's contract-mediated `emit_transfer` — it bypasses GenVM/consensus entirely and
   hits the L1 directly.
+  - **Amended 2026-08-02 — "instantly" is not guaranteed; do not build on it.** Under network
+    congestion this same call returned a hash for a transfer that was **never mined**
+    (`not found` on receipt lookup, recipient balance unchanged), reproduced from a quiet
+    account with a clean nonce. A returned hash is not delivery. `send_raw_transaction` must
+    always be followed by `wait_for_transaction_receipt` and a `status == 1` check — see
+    `scripts/relay_payouts.py::send_native`, and `docs/LIVE-PROOF.md` for the on-chain record
+    of what happens when it is not.
+  - **Re-confirmed 2026-08-03.** Once congestion cleared, plain L1 transfers mine normally
+    again (`0.039 GEN`, `status 0x1`, tx `0xcb58cda1…d0e6a271`). The mechanism was never
+    broken; its latency is simply not a constant, so the receipt check stays mandatory.
 - **Consequence for the contract design**: `_pay()`/`claim_bond()` cannot deliver GEN *from the
   contract's own custodied balance* — there is currently no working transfer-out primitive at
   the GenVM layer, so bonds collected via `swear`/`challenge` (confirmed real and correctly

@@ -165,6 +165,14 @@ confirmed against a quiet account with a clean nonce. Disclosed in `docs/LIVE-PR
 Worth re-running once the network settles, because it is the one path in the settlement
 story with no live evidence behind it.
 
+> **Resolved in part, 2026-08-03.** Re-run on the published deployment
+> `0x74Cd8e75…`: the delivery transaction mined (`status 0x1`, `0.039 GEN`) and the
+> attestation Finalized, with `delivery_ref` reading back as a transaction that
+> actually exists. The mechanism now has live evidence behind it. **Still open:** that
+> run was a self-transfer — asserter, challenger and relayer were one account — so
+> value crossing between two independent parties remains undemonstrated. See the
+> addendum in `docs/LIVE-PROOF.md`.
+
 ### N5 — Minor
 
 - `frontend/README.md` line 12 lists only `claim_bond` for the detail route; the
@@ -216,3 +224,16 @@ README passages in B3.
 6. Optionally re-run the relayer delivery leg once the network settles (N4).
 
 After 1–5 this is a **GO**. The protocol work itself needs nothing further.
+
+---
+
+## 6. Status of this audit — 2026-08-05
+
+Items 1–5 were completed in commit `dd027e3` and tagged `submission-v1.1`. Item 6 was
+run on 2026-08-03 and is partially closed (see N4 above). The remaining known gaps are
+both recorded rather than fixed:
+
+| item | state |
+|---|---|
+| N3 — `ERR_ALREADY_SETTLED` misdescribes a *pending* escrow | **open, deferred to v2.** It is a wrong error string, not wrong behaviour; fixing it means a contract edit, a redeploy, repointing every surface again, and invalidating the live proof that currently reads back against `0x74Cd8e75…`. Not worth reopening the B1 cycle for. |
+| N4 — two-party relayer delivery | **open.** Mechanism proven; independent-recipient value transfer not yet demonstrated. |
