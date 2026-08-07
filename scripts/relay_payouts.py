@@ -43,7 +43,7 @@ from pathlib import Path
 from genlayer_py import create_account, create_client, testnet_bradbury
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _gl import (GOOD, WILL_NOT_EXECUTE, execution_outcome, gen_tx_status,  # noqa: E402
+from _gl import (WILL_NOT_EXECUTE, execution_outcome, gen_tx_status,  # noqa: E402
                  get_client, poll, raw_read)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -73,6 +73,11 @@ CLAIMED_FIELD = {
     "challenger": "challenger_claimed",
     "protocol": "protocol_fee_claimed",
 }
+
+
+def final_read(client, account, contract, fn, args):
+    """Read only finalized contract state before any payout or success promotion."""
+    return raw_read(client, account, contract, fn, args, "latest-final")
 
 
 def addr() -> str:
@@ -121,6 +126,25 @@ def confirm_retry_blocked(status: str) -> bool:
     return status != "FINALIZED" and execution_outcome(status) != WILL_NOT_EXECUTE
 
 
+def confirm_submission_ids(record: dict) -> list:
+    """All actual GenLayer confirm ids recorded for a payout, in submission order."""
+    ids = list(record.get("confirm_submissions", []))
+    for key in ("confirm_tx", "confirm_tx_unverified"):
+        tx = record.get(key)
+        if tx and str(tx).startswith("0x") and tx not in ids:
+            ids.append(tx)
+    return ids
+
+
+def finalized_confirm_submission(client, record: dict):
+    finalized = []
+    for tx in confirm_submission_ids(record):
+        status, _ = gen_tx_status(client, tx)
+        if status == "FINALIZED":
+            finalized.append(tx)
+    return finalized[-1] if finalized else None
+
+
 def verify_cached_delivery(client, account, relayer_client, contract, aid, role,
                            tx_hash, expected_to, expected_amount, relayer_address,
                            expected_state="pending"):
@@ -145,12 +169,12 @@ def verify_cached_delivery(client, account, relayer_client, contract, aid, role,
         fail(f"unknown expected assertion state {expected_state!r}")
 
     # -- assertion side: is this payout a real obligation on this deployment? ------
-    live_ids = raw_read(client, account, contract, "list_assertions", [""])
+    live_ids = final_read(client, account, contract, "list_assertions", [""])
     if not any(str(i).lower() == aid.lower() for i in live_ids):
         fail(f"assertion is absent from deployment {contract} -- cached record belongs "
              "to a different (likely retired) contract")
     try:
-        a = raw_read(client, account, contract, "get_assertion", [aid])
+        a = final_read(client, account, contract, "get_assertion", [aid])
     except Exception as exc:
         fail(f"get_assertion failed on the current deployment: {exc}")
     if a["status"] not in RESOLVED_STATUSES:
@@ -177,7 +201,7 @@ def verify_cached_delivery(client, account, relayer_client, contract, aid, role,
         fail(f"payout changed: ledger says {expected_amount}, chain says {live_amount}")
     recipient_field = RECIPIENT_FIELD[role]
     if recipient_field is None:
-        live_to = str(raw_read(client, account, contract, "params", [])["admin"])
+        live_to = str(final_read(client, account, contract, "params", [])["admin"])
     else:
         live_to = str(a[recipient_field])
     if expected_to is not None and live_to.lower() != str(expected_to).lower():
@@ -280,10 +304,10 @@ def main() -> int:
     A = addr()
     state = load_state()
 
-    ids = raw_read(client, account, A, "list_assertions", [""])
+    ids = final_read(client, account, A, "list_assertions", [""])
     paid = 0
     for aid in ids:
-        a = raw_read(client, account, A, "get_assertion", [aid])
+        a = final_read(client, account, A, "get_assertion", [aid])
         if a["status"] not in RESOLVED_STATUSES:
             continue
 
@@ -306,8 +330,13 @@ def main() -> int:
             if claimed and not pending:
                 tx_hash = record.get("tx")
                 if tx_hash and str(a.get("delivery_ref") or "").lower() == tx_hash.lower():
+                    finalized_confirm = finalized_confirm_submission(relayer_client, record)
+                    if not finalized_confirm:
+                        print(f"  SKIPPED: finalized claim flags are visible but no recorded "
+                              f"confirm_delivery id is FINALIZED for {key}")
+                        continue
                     record["confirmed"] = True
-                    record.setdefault("confirm_tx", record.get("confirm_tx_unverified"))
+                    record["confirm_tx"] = finalized_confirm
                     record.pop("confirm_tx_unverified", None)
                     state[key] = record
                     save_state(state)
@@ -345,7 +374,8 @@ def main() -> int:
                 print(f"  SKIPPED: {e}")
                 continue
 
-            prior_attest = state[key].get("confirm_tx_unverified")
+            prior_ids = confirm_submission_ids(state[key])
+            prior_attest = prior_ids[-1] if prior_ids else None
             if prior_attest:
                 status, _ = gen_tx_status(relayer_client, prior_attest)
                 # The assertion was freshly read above as pending=True/claimed=False.
@@ -371,12 +401,12 @@ def main() -> int:
 
             # 3. poll and re-read durable state before recording success. Consensus
             # status alone is not attestation success.
-            result = poll(relayer_client, ctx)
+            result = poll(relayer_client, ctx, finalized_only=True)
             print(f"  -> {result}")
-            if result not in GOOD.values():
+            if result != "FINALIZED":
                 continue
 
-            a_fresh = raw_read(client, account, A, "get_assertion", [aid])
+            a_fresh = final_read(client, account, A, "get_assertion", [aid])
             claimed = a_fresh.get(claimed_field)
             pending = a_fresh.get(pending_field)
             # str() not .get(default): the field can come back as None, and an
@@ -401,7 +431,7 @@ def main() -> int:
 
 
 def params_admin(client, account, A) -> str:
-    return str(raw_read(client, account, A, "params", [])["admin"])
+    return str(final_read(client, account, A, "params", [])["admin"])
 
 
 if __name__ == "__main__":

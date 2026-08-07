@@ -262,3 +262,67 @@ distinct challenger, and has not been performed on this deployment.
 which is gitignored and therefore not part of this repository — which is exactly why every
 one of them is verified here by reading the chain and the contract back, rather than by
 trusting that file. The same rule the relayer must follow applies to its own bookkeeping.
+
+---
+
+# Addendum — 2026-08-07: independent-recipient relayer payout
+
+This run closes the limitation of the 2026-08-03 self-transfer. It uses the same
+published SWORN deployment, but the asserter/relayer and challenger/recipient are two
+distinct accounts. The complete staged runner (`status → swear → challenge → resolve →
+claim → deliver → attest → verify`) finished successfully.
+
+| | |
+|---|---|
+| network | Bradbury, chain id `4221` |
+| contract | SWORN `0x74Cd8e753E970D2D70Bfca46068e10CEEb6d9B99` (published) |
+| asserter / relayer | `0x3211d1419709682b81c53CC51cb63622E25488d3` |
+| challenger / recipient | `0xF7f8eD86C8b528859d1923046e3c4efC5Eb80009` |
+| statement | `The Eiffel Tower is located in London, United Kingdom.` |
+| source | `https://en.wikipedia.org/wiki/Eiffel_Tower` |
+| bond | `0.020000 GEN` per side |
+| assertion | `0x7fda067ae030b7f5cc4e3a8a8393a77822bc86f05730c8c68bb971f71e6dc313` |
+| swear tx | `0x0196ed51e9814a80d265ab07fe1acd557bd32ef5dac75a11f71b6043630d50fb` |
+| challenge tx | `0xa284d49b5839271a2ecacd1af15207ff67b1ee22ec5656e0e6d3babdd641a77a` |
+| resolve tx | `0x1a3b0eb543f489cbdcefa5dda0b6d699f5c35ea16c7a72c227c7fb131281f3d4` |
+| claim tx | `0x5bab8be76084c0731ab776814cd62a1d1acaaee961814ff66aba01cbec5e9f8e` |
+| L1 delivery tx | `0xfd9c026023791d3ee77a9a78819c04dc7e34fffecff9dce0a52676a094102a3d` |
+| attestation tx | `0xa5f9fffb3c69a2ba77bb8142275e326fd08c24346edf2e9940251cb7b37c3c8c` |
+
+Finalized contract state, read back by the verifier:
+
+```text
+status              = RESOLVED_FALSE
+label               = FALSE
+payout_challenger   = 39000000000000000  (0.039000 GEN)
+challenger_claimed  = True
+challenger_pending  = False
+delivery_ref        = 0xfd9c026023791d3ee77a9a78819c04dc7e34fffecff9dce0a52676a094102a3d
+```
+
+The delivery transaction succeeded (`status = 1`) in block `16887273`, from the
+asserter/relayer to the independent challenger, for exactly
+`39000000000000000 wei` (**0.039000 GEN**). Balance evidence corroborates the receipt:
+
+```text
+challenger before = 1.983688 GEN
+challenger after  = 2.022688 GEN
+challenger delta  = +0.039000 GEN
+
+relayer before    = 1.117186 GEN
+relayer after     = 1.078183 GEN
+relayer delta     = -0.039004 GEN  (delivery plus gas)
+```
+
+The verifier independently revalidated assertion identity and semantics, the distinct
+participants, finalized claim and attestation transaction ids, `delivery_ref`, the L1
+receipt's sender/recipient/value, and the exact challenger balance delta. Every check
+passed, ending with:
+
+```text
+PROOF COMPLETE: relayer delivery mechanism verified with two distinct parties
+```
+
+This is the missing independent-recipient evidence: value crossed from the relayer to a
+different wallet, the recipient received the exact on-chain payout, and the published
+contract durably records the same successful delivery transaction.

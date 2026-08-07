@@ -32,12 +32,13 @@ Usage (project root, venv):
 """
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _gl import (get_client, raw_read, poll, GOOD, gen_tx_status, execution_outcome,  # noqa: E402
+from _gl import (get_client, raw_read, poll, gen_tx_status, execution_outcome,  # noqa: E402
                  MAY_STILL_EXECUTE, WILL_NOT_EXECUTE, UNKNOWN_OUTCOME)
 # The relayer's verification gate, reused rather than reimplemented: attest here and
 # attest in the relayer must refuse on exactly the same grounds, or the proof would be
@@ -56,6 +57,12 @@ STATEMENT = "The Eiffel Tower is located in London, United Kingdom."
 SOURCE = "https://en.wikipedia.org/wiki/Eiffel_Tower"
 BOND = 20_000_000_000_000_000  # 0.02 GEN
 CHAIN_ID = 4221
+RESOLVED_ASSERTION_STATUSES = {
+    "RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE",
+}
+# Bradbury has taken roughly 400 seconds merely to ACCEPT transactions. Refuse to post
+# the challenger bond unless substantially more than that remains on the contract clock.
+CHALLENGE_SAFETY_HEADROOM_SECS = 900
 
 # `swear` submissions for STATEMENT against CONTRACT that were mined on the EVM during the
 # 2026-08-05 Bradbury validator stall but never completed by GenLayer consensus, and so
@@ -83,9 +90,24 @@ KNOWN_SUBMITTED_SWEARS = [
 BASELINE_ASSERTION_PREFIXES = ("0x468f654c", "0x11e1fa790")
 
 
+def final_read(client, account, addr, fn, args):
+    """Read only finalized contract state; ACCEPTED state is never durable evidence."""
+    return raw_read(client, account, addr, fn, args, "latest-final")
+
+
+def nonfinal_read(client, account, addr, fn, args):
+    """Read ACCEPTED state only for the bounded swear-to-challenge deadline path."""
+    return raw_read(client, account, addr, fn, args, "latest-nonfinal")
+
+
 def gen(v):
     """wei -> GEN."""
     return f"{int(v) / 1e18:.6f} GEN"
+
+
+def is_tx_id(value) -> bool:
+    """Return whether value is a concrete 32-byte GenLayer transaction hash."""
+    return bool(re.fullmatch(r"0x[0-9a-fA-F]{64}", str(value or "")))
 
 
 def load_state() -> dict:
@@ -145,16 +167,16 @@ def all_known_submissions(state: dict) -> list:
     return out
 
 
-def matching_assertions(client, account) -> list:
-    """Find this proof's assertion by durable contract identity, never list position."""
+def _matching_assertions(client, account, read) -> list:
+    """Find this proof's assertion by identity using the explicitly supplied state view."""
     matches = []
     try:
-        ids = raw_read(client, account, CONTRACT, "list_assertions", [""])
+        ids = read(client, account, CONTRACT, "list_assertions", [""])
     except Exception as exc:
         raise AdoptionIndeterminate(f"list_assertions() failed during adoption scan: {exc}") from exc
     for aid in ids:
         try:
-            a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+            a = read(client, account, CONTRACT, "get_assertion", [aid])
         except Exception as exc:
             raise AdoptionIndeterminate(
                 f"get_assertion({aid}) failed during adoption scan: {exc}") from exc
@@ -166,6 +188,16 @@ def matching_assertions(client, account) -> list:
     return matches
 
 
+def matching_assertions(client, account) -> list:
+    """Find this proof's assertion in finalized state, never by list position."""
+    return _matching_assertions(client, account, final_read)
+
+
+def matching_assertions_nonfinal(client, account) -> list:
+    """Find an ACCEPTED swear result solely so its deadline can be challenged in time."""
+    return _matching_assertions(client, account, nonfinal_read)
+
+
 class AdoptionRefused(Exception):
     """The chain is readable but adoption would be ambiguous or unsafe."""
 
@@ -175,24 +207,41 @@ class AdoptionIndeterminate(Exception):
 
 
 def adoption_preflight(client, account, state, requested_aid=None,
-                       allow_absent=False):
+                       allow_absent=False, matching_fn=None,
+                       permitted_accepted_tx=None):
     """Central gate for automatic and manual assertion adoption.
 
     Adoption is valid only when exactly one assertion matches this proof and every prior
     swear is either terminally incapable of execution or FINALIZED after the same fresh
-    scan. UNDETERMINED, unknown, and all in-flight statuses remain blockers.
+    scan. The sole exception is one explicitly named ACCEPTED swear when the caller uses
+    the non-final challenge-deadline path. All other in-flight statuses remain blockers.
     """
+    if matching_fn is None:
+        matching_fn = matching_assertions
     statuses = []
     for rec in all_known_submissions(state):
         status, code = gen_tx_status(client, rec["gen_tx"])
         statuses.append((rec, status, code, execution_outcome(status)))
     try:
-        matches = matching_assertions(client, account)
+        matches = matching_fn(client, account)
     except AdoptionIndeterminate:
         raise
+
+    def blocks_adoption(entry):
+        rec, status, _code, outcome = entry
+        tx = str(rec["gen_tx"])
+        if (permitted_accepted_tx and tx.lower() == permitted_accepted_tx.lower()
+                and status == "ACCEPTED"):
+            return False
+        if status == "FINALIZED":
+            # A finalized peer is harmless for ordinary durable adoption, but it cannot
+            # establish which transaction created an ACCEPTED assertion unless a prior
+            # no-match scan durably reconciled that peer before the target swear.
+            return bool(permitted_accepted_tx and not is_finalized_no_effect(state, tx))
+        return outcome != WILL_NOT_EXECUTE
+
     if not matches and allow_absent:
-        blockers = [x for x in statuses if x[3] != WILL_NOT_EXECUTE
-                    and x[1] != "FINALIZED"]
+        blockers = [x for x in statuses if blocks_adoption(x)]
         if blockers:
             raise AdoptionRefused(
                 "no matching assertion is readable while prior submission(s) remain "
@@ -205,13 +254,12 @@ def adoption_preflight(client, account, state, requested_aid=None,
     if requested_aid is not None and aid.lower() != requested_aid.lower():
         raise AdoptionRefused(
             f"requested assertion {requested_aid} is not the sole matching assertion {aid}")
-    blockers = [x for x in statuses if x[3] != WILL_NOT_EXECUTE
-                and x[1] != "FINALIZED"]
+    blockers = [x for x in statuses if blocks_adoption(x)]
     if blockers:
         details = ", ".join(f"{x[0]['gen_tx']}={x[1]}" for x in blockers)
         raise AdoptionRefused(
-            "a matching assertion exists but another prior submission may still create "
-            f"a second assertion: {details}")
+            "a matching assertion exists but another prior submission may have created "
+            f"it or may still create a second assertion: {details}")
     return aid, assertion
 
 
@@ -220,25 +268,16 @@ def adopt_assertion(state: dict, aid: str, assertion: dict) -> str:
     status = assertion.get("status")
     state["assertion_id"] = aid
     state["adopted"] = True
-    state.setdefault(
-        "swear_tx",
-        "ADOPTED: created by a persisted/discovered submission; see submissions.swear "
-        "and KNOWN_SUBMITTED_SWEARS",
-    )
+    # An adoption scan proves assertion identity, not which historical swear created it.
+    # Keep that distinction explicit; never manufacture a transaction relationship.
+    existing_swear = state.get("swear_tx")
+    if not (is_tx_id(existing_swear)
+            and state.get("swear_provenance") == "EXACT_PROVEN"):
+        state.pop("swear_tx", None)
+        state["swear_provenance"] = "UNBOUND_ADOPTED_ASSERTION"
 
-    if status == "CHALLENGED" or status in (
-            "RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE"):
-        state.setdefault("challenge_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
     if status in ("RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE"):
-        state.setdefault("resolve_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
         state["expected_payout"] = int(assertion.get("payout_challenger", 0))
-        if assertion.get("challenger_pending") or assertion.get("challenger_claimed"):
-            state.setdefault("claim_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
-        ref = str(assertion.get("delivery_ref") or "")
-        if (assertion.get("challenger_claimed") and not assertion.get("challenger_pending")
-                and ref):
-            state.setdefault("delivery_tx", ref)
-            state.setdefault("attest_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
     save_state(state)
 
     if status == "PENDING":
@@ -281,15 +320,198 @@ def stage_effect_state(stage: str, assertion: dict, delivery_tx=None) -> str:
     raise ValueError(f"unknown retry stage {stage!r}")
 
 
+def stage_submission_ids(state: dict, stage: str) -> list:
+    """All persisted GenLayer ids for one stage, preserving submission order."""
+    txs = list(state.get("submissions", {}).get(stage, []))
+    for key in (f"{stage}_tx", f"{stage}_tx_unverified"):
+        legacy = state.get(key)
+        if legacy and str(legacy).startswith("0x") and legacy not in txs:
+            txs.append(legacy)
+    return txs
+
+
+def finalized_stage_submission(client, state: dict, stage: str):
+    """Return the latest actual stage id proven FINALIZED, else None."""
+    finalized = []
+    for tx in stage_submission_ids(state, stage):
+        status, _ = gen_tx_status(client, tx)
+        if status == "FINALIZED":
+            finalized.append(tx)
+    return finalized[-1] if finalized else None
+
+
+def latest_stage_submission(state: dict, stage: str):
+    """Return the newest persisted submission id for a stage, if any."""
+    ids = stage_submission_ids(state, stage)
+    return ids[-1] if ids else None
+
+
+def recorded_swear_ids(state: dict) -> list:
+    """All swear IDs durably recorded by this runner, excluding hard-coded history."""
+    ids = []
+    for tx in (list(state.get("submitted_swears", []))
+               + list(state.get("submissions", {}).get("swear", []))):
+        tx = str(tx)
+        if tx not in ids:
+            ids.append(tx)
+    return ids
+
+
+def finalized_no_effect_record(state: dict, tx) -> dict:
+    """Return durable finalized/no-effect evidence for one swear, if present."""
+    return state.get("swear_reconciliation", {}).get(str(tx).lower(), {})
+
+
+def is_finalized_no_effect(state: dict, tx) -> bool:
+    record = finalized_no_effect_record(state, tx)
+    return (record.get("contract", "").lower() == CONTRACT.lower()
+            and record.get("status") == "FINALIZED"
+            and record.get("effect") == "NO_MATCHING_ASSERTION")
+
+
+def persist_finalized_no_effect(client, state: dict, txs) -> bool:
+    """Persist a finalized/no-match reconciliation after the caller's durable scan."""
+    reconciliation = state.setdefault("swear_reconciliation", {})
+    for tx in txs:
+        status, _ = gen_tx_status(client, tx)
+        if status != "FINALIZED":
+            print(f"ERROR: cannot record no-effect reconciliation; {tx} is now {status}")
+            return False
+        reconciliation[str(tx).lower()] = {
+            "contract": CONTRACT,
+            "status": "FINALIZED",
+            "effect": "NO_MATCHING_ASSERTION",
+        }
+    save_state(state)
+    return True
+
+
+def exact_swear_peer_blockers(client, state: dict, target_tx) -> list:
+    """Peers that prevent binding one assertion to the exact target swear."""
+    blockers = []
+    target = str(target_tx).lower()
+    for rec in all_known_submissions(state):
+        tx = str(rec["gen_tx"])
+        if tx.lower() == target:
+            continue
+        status, code = gen_tx_status(client, tx)
+        outcome = execution_outcome(status)
+        if status == "FINALIZED":
+            if not is_finalized_no_effect(state, tx):
+                blockers.append((tx, status, code, "FINALIZED_UNRECONCILED"))
+        elif outcome != WILL_NOT_EXECUTE:
+            blockers.append((tx, status, code, outcome))
+    return blockers
+
+
+def sole_recoverable_accepted_swear(client, state: dict):
+    """Return one exact recorded ACCEPTED swear when every peer is non-blocking."""
+    accepted = []
+    blocking = []
+    for tx in recorded_swear_ids(state):
+        status, code = gen_tx_status(client, tx)
+        outcome = execution_outcome(status)
+        if status == "ACCEPTED":
+            accepted.append(tx)
+        elif status != "FINALIZED" and outcome != WILL_NOT_EXECUTE:
+            blocking.append((tx, status, code, outcome))
+    if blocking:
+        print("ERROR: recorded swear submission(s) remain unresolved:")
+        for tx, status, code, outcome in blocking:
+            print(f"  {tx}: {status} (code {code}) -> {outcome}")
+        return None
+    if len(accepted) != 1:
+        print(f"ERROR: accepted-swear recovery requires exactly one recorded ACCEPTED id; "
+              f"found {len(accepted)}")
+        return None
+    peer_blockers = exact_swear_peer_blockers(client, state, accepted[0])
+    if peer_blockers:
+        print("ERROR: accepted swear cannot be bound while peer submissions are unresolved:")
+        for tx, status, code, outcome in peer_blockers:
+            print(f"  {tx}: {status} (code {code}) -> {outcome}")
+        return None
+    return accepted[0]
+
+
+def exact_challenged_assertion(assertion: dict, allowed_statuses) -> bool:
+    """Validate the N4 identity and challenger binding for a stage prerequisite."""
+    return (
+        str(assertion.get("statement", "")).strip() == STATEMENT
+        and str(assertion.get("asserter", "")).lower() == ASSERTER.lower()
+        and str(assertion.get("challenger", "")).lower() == CHALLENGER.lower()
+        and assertion.get("status") in allowed_statuses
+    )
+
+
+def finalized_challenge_state(client, account, state: dict, allowed_statuses):
+    """Require finalized swear + challenge IDs and finalized assertion identity/state.
+
+    The ACCEPTED path may temporarily keep `*_unverified` fields, but no stage after
+    challenge may consume those fields. This helper is the single finality gate for
+    resolve, claim, delivery, attestation, and verification.
+    """
+    aid = state.get("assertion_id")
+    if not aid:
+        unverified_aid = state.get("assertion_id_unverified")
+        swear_candidate = state.get("swear_tx_unverified")
+        if unverified_aid and swear_candidate:
+            promoted = promote_finalized_swear(
+                client, account, state, swear_candidate, unverified_aid)
+            if promoted:
+                aid = promoted[0]
+    if not aid:
+        print("ERROR: assertion is not finalized/adopted yet; refusing to continue")
+        return None
+    swear_tx = state.get("swear_tx")
+    if not is_tx_id(swear_tx):
+        print("ERROR: assertion has no exact proven swear transaction; provenance is unbound")
+        return None
+    swear_status, swear_code = gen_tx_status(client, swear_tx)
+    if swear_status != "FINALIZED":
+        print(f"ERROR: exact swear {swear_tx} is {swear_status} (code {swear_code}), not FINALIZED")
+        return None
+    if is_finalized_no_effect(state, swear_tx):
+        print("ERROR: exact swear is reconciled as FINALIZED with no assertion effect")
+        return None
+    peer_blockers = exact_swear_peer_blockers(client, state, swear_tx)
+    if peer_blockers:
+        print("ERROR: exact swear provenance is blocked by peer submissions:")
+        for tx, status, code, outcome in peer_blockers:
+            print(f"  {tx}: {status} (code {code}) -> {outcome}")
+        return None
+    challenge_tx = finalized_stage_submission(client, state, "challenge")
+    if not challenge_tx:
+        print("ERROR: swear and challenge submissions must both be FINALIZED before this stage")
+        return None
+    unresolved_challenges = stage_submission_blockers(
+        client, state, "challenge", finalized_no_effect=True)
+    if unresolved_challenges:
+        print("ERROR: another recorded challenge submission remains unresolved:")
+        for tx, status, code, outcome in unresolved_challenges:
+            print(f"  {tx}: {status} (code {code}) -> {outcome}")
+        return None
+    try:
+        _, assertion = adoption_preflight(
+            client, account, state, requested_aid=aid)
+    except (AdoptionRefused, AdoptionIndeterminate) as exc:
+        print(f"ERROR: finalized assertion/challenge preflight failed: {exc}")
+        return None
+    if not exact_challenged_assertion(assertion, allowed_statuses):
+        print("ERROR: finalized assertion identity/status/challenger does not prove N4 challenge")
+        return None
+    state["swear_provenance"] = "EXACT_PROVEN"
+    state["challenge_tx"] = challenge_tx
+    state.pop("swear_tx_unverified", None)
+    state.pop("challenge_tx_unverified", None)
+    save_state(state)
+    return assertion
+
+
 def stage_submission_blockers(client, state: dict, stage: str,
                               finalized_no_effect=False) -> list:
     """Return persisted submissions that are not proven unable to execute."""
-    txs = list(state.get("submissions", {}).get(stage, []))
-    legacy = state.get(f"{stage}_tx")
-    if legacy and str(legacy).startswith("0x") and legacy not in txs:
-        txs.append(legacy)
     blockers = []
-    for tx in txs:
+    for tx in stage_submission_ids(state, stage):
         status, code = gen_tx_status(client, tx)
         outcome = execution_outcome(status)
         # FINALIZED is retryable only when the caller has already re-read the exact
@@ -318,7 +540,7 @@ def refuse_stage_resubmit(client, state: dict, stage: str, assertion: dict,
     return True
 
 
-def swear_preflight(client, account) -> int:
+def swear_preflight(client, account, state=None) -> int:
     """Refuse to submit a swear while any prior submission could still execute.
 
     This is the guard that was missing. The failure it prevents is not a wasted bond, it
@@ -328,7 +550,9 @@ def swear_preflight(client, account) -> int:
 
     Fails closed. Unreachable node, unrecognised status, anything unfamiliar -> refuse.
     """
-    subs = all_known_submissions(load_state())
+    if state is None:
+        state = load_state()
+    subs = all_known_submissions(state)
     if not subs:
         return 0
 
@@ -366,6 +590,10 @@ def swear_preflight(client, account) -> int:
             print("\nFinalized submissions reconciled against the published deployment:")
             print("  no matching assertion exists, so they cannot create one later.")
             print("  This says nothing about whether their bonds were refunded.")
+            finalized_ids = [rec["gen_tx"] for rec, _, _ in finalized]
+            if not persist_finalized_no_effect(client, state, finalized_ids):
+                print("  reconciliation changed during persistence; refusing a fresh swear")
+                blocking.extend(finalized)
 
     if not blocking:
         print("\nAll prior submissions are terminal and cannot create an assertion.")
@@ -389,6 +617,223 @@ def swear_preflight(client, account) -> int:
     return 1
 
 
+def persist_unverified_swear(state: dict, tx, aid: str) -> None:
+    """Record the ACCEPTED assertion identity without promoting it as durable state."""
+    state["swear_tx_unverified"] = str(tx)
+    state["assertion_id_unverified"] = str(aid)
+    save_state(state)
+
+
+def promote_finalized_swear(client, account, state: dict, tx, requested_aid=None):
+    """Promote an exact swear only after FINALIZED plus finalized assertion readback."""
+    if not is_tx_id(tx):
+        print("ERROR: cannot promote a non-transaction swear provenance marker")
+        return None
+    if str(tx).lower() not in {item.lower() for item in recorded_swear_ids(state)}:
+        print("ERROR: cannot promote a swear absent from the persisted submission ledger")
+        return None
+    status, _ = gen_tx_status(client, tx)
+    if status != "FINALIZED":
+        return None
+    if is_finalized_no_effect(state, tx):
+        print(f"ERROR: {tx} is already reconciled as FINALIZED with no assertion effect")
+        return None
+    peer_blockers = exact_swear_peer_blockers(client, state, tx)
+    if peer_blockers:
+        print("ERROR: cannot establish exact swear/assertion identity; peer evidence blocks:")
+        for peer, peer_status, code, outcome in peer_blockers:
+            print(f"  {peer}: {peer_status} (code {code}) -> {outcome}")
+        return None
+    try:
+        candidate = adoption_preflight(
+            client, account, state, requested_aid=requested_aid)
+    except (AdoptionRefused, AdoptionIndeterminate) as exc:
+        print(f"ERROR: finalized swear adoption is unsafe: {exc}")
+        return None
+    if not candidate:
+        return None
+    aid, assertion = candidate
+    state["swear_tx"] = str(tx)
+    state["swear_provenance"] = "EXACT_PROVEN"
+    state["assertion_id"] = str(aid)
+    state.pop("swear_tx_unverified", None)
+    state.pop("assertion_id_unverified", None)
+    save_state(state)
+    return aid, assertion
+
+
+def recover_finalized_swear_candidate(client, account, state: dict,
+                                      requested_aid=None):
+    """Recover one persisted FINALIZED swear before challenge, proving its identity.
+
+    A unique assertion is attributable to this transaction only when every other
+    finalized peer already has durable no-match reconciliation. With no matching
+    assertion, the target itself is recorded as finalized/no-effect so a later fresh
+    swear can be considered safely.
+    """
+    recorded = recorded_swear_ids(state)
+    finalized = []
+    blocking = []
+    for tx in recorded:
+        status, code = gen_tx_status(client, tx)
+        outcome = execution_outcome(status)
+        if status == "FINALIZED" and not is_finalized_no_effect(state, tx):
+            finalized.append(tx)
+        elif status != "FINALIZED" and outcome != WILL_NOT_EXECUTE:
+            blocking.append((tx, status, code, outcome))
+    if blocking:
+        print("ERROR: persisted swear submission(s) remain unresolved:")
+        for tx, status, code, outcome in blocking:
+            print(f"  {tx}: {status} (code {code}) -> {outcome}")
+        return None
+    if len(finalized) != 1:
+        print("ERROR: finalized-before-challenge recovery requires exactly one "
+              f"unreconciled FINALIZED swear; found {len(finalized)}")
+        return None
+    target = finalized[0]
+    try:
+        matches = matching_assertions(client, account)
+    except (AdoptionRefused, AdoptionIndeterminate) as exc:
+        print(f"ERROR: finalized swear recovery scan failed: {exc}")
+        return None
+    if not matches:
+        all_finalized = []
+        for rec in all_known_submissions(state):
+            status, _ = gen_tx_status(client, rec["gen_tx"])
+            if status == "FINALIZED":
+                all_finalized.append(rec["gen_tx"])
+        if persist_finalized_no_effect(client, state, all_finalized):
+            print(f"finalized swear {target} reconciled with no matching assertion")
+        return None
+    if len(matches) != 1:
+        print(f"ERROR: finalized swear recovery found {len(matches)} matching assertions")
+        return None
+    aid, assertion = matches[0]
+    if requested_aid is not None and aid.lower() != requested_aid.lower():
+        print(f"ERROR: finalized swear recovery found {aid}, not adopted {requested_aid}")
+        return None
+    if assertion.get("status") != "PENDING":
+        print(f"ERROR: recovered finalized assertion is {assertion.get('status')}, "
+              "expected PENDING before challenge")
+        return None
+    peer_blockers = exact_swear_peer_blockers(client, state, target)
+    if peer_blockers:
+        print("ERROR: finalized swear cannot be bound while peer submissions are unresolved:")
+        for tx, status, code, outcome in peer_blockers:
+            print(f"  {tx}: {status} (code {code}) -> {outcome}")
+        return None
+    state["swear_tx"] = target
+    state["swear_provenance"] = "EXACT_PROVEN"
+    state["assertion_id"] = aid
+    state.pop("swear_tx_unverified", None)
+    state.pop("assertion_id_unverified", None)
+    save_state(state)
+    return aid, assertion, True
+
+
+def challenge_candidate(client, account, state: dict):
+    """Return the assertion view allowed to authorize a challenge, or fail closed.
+
+    A finalized swear uses finalized state. The one bounded exception is the exact newest
+    persisted swear in ACCEPTED: it may use latest-nonfinal to avoid burning the contract
+    challenge deadline. No other stage receives this non-final view.
+    """
+    aid = state.get("assertion_id")
+    if aid:
+        swear_tx = state.get("swear_tx")
+        if not is_tx_id(swear_tx):
+            recovered = recover_finalized_swear_candidate(
+                client, account, state, requested_aid=aid)
+            if recovered:
+                return recovered
+            print("ERROR: adopted assertion has unbound swear provenance; refusing challenge")
+            return None
+        promoted = promote_finalized_swear(client, account, state, swear_tx, aid)
+        if not promoted:
+            print("ERROR: exact persisted swear cannot be proven as the assertion creator")
+            return None
+        final_aid, assertion = promoted
+        return final_aid, assertion, True
+
+    aid = state.get("assertion_id_unverified")
+    swear_tx = state.get("swear_tx_unverified") or latest_stage_submission(state, "swear")
+    recovering_without_aid = not aid
+    if recovering_without_aid:
+        observed = [(tx, gen_tx_status(client, tx)[0]) for tx in recorded_swear_ids(state)]
+        if any(status == "ACCEPTED" for _, status in observed):
+            swear_tx = sole_recoverable_accepted_swear(client, state)
+            if not swear_tx:
+                print("The swear ledger was preserved; reconcile it before challenging.")
+                return None
+        elif any(status == "FINALIZED" and not is_finalized_no_effect(state, tx)
+                 for tx, status in observed):
+            return recover_finalized_swear_candidate(client, account, state)
+        else:
+            print("ERROR: no exact ACCEPTED or unreconciled FINALIZED swear is recoverable")
+            print("The swear ledger was preserved; reconcile it before challenging.")
+            return None
+    if not swear_tx:
+        print("ERROR: no persisted swear submission; run 'swear' first")
+        return None
+    status, code = gen_tx_status(client, swear_tx)
+    if status == "FINALIZED":
+        promoted = promote_finalized_swear(client, account, state, swear_tx, aid)
+        if not promoted:
+            print("ERROR: swear finalized but the exact assertion is absent or ambiguous")
+            return None
+        final_aid, assertion = promoted
+        return final_aid, assertion, True
+    if status != "ACCEPTED":
+        print(f"ERROR: swear {swear_tx} is {status} (code {code}), not ACCEPTED/FINALIZED")
+        print("The persisted swear/assertion IDs were preserved; reconcile before retrying.")
+        return None
+    try:
+        candidate = adoption_preflight(
+            client, account, state, requested_aid=aid if aid else None,
+            matching_fn=matching_assertions_nonfinal,
+            permitted_accepted_tx=str(swear_tx),
+        )
+    except (AdoptionRefused, AdoptionIndeterminate) as exc:
+        print(f"ERROR: ACCEPTED swear discovery is unsafe: {exc}")
+        return None
+    found_aid, assertion = candidate
+    if assertion.get("status") != "PENDING":
+        print(f"ERROR: ACCEPTED assertion is {assertion.get('status')}, expected PENDING")
+        return None
+    status_after_scan, code_after_scan = gen_tx_status(client, swear_tx)
+    if status_after_scan == "FINALIZED":
+        promoted = promote_finalized_swear(client, account, state, swear_tx, found_aid)
+        if not promoted:
+            print("ERROR: swear finalized during recovery but durable adoption failed")
+            return None
+        final_aid, final_assertion = promoted
+        return final_aid, final_assertion, True
+    if status_after_scan != "ACCEPTED":
+        print(f"ERROR: swear changed to {status_after_scan} (code {code_after_scan}) "
+              "during ACCEPTED recovery; refusing non-final assertion evidence")
+        return None
+    if recovering_without_aid:
+        persist_unverified_swear(state, swear_tx, found_aid)
+        print(f"recovered unverified assertion {found_aid} from ACCEPTED swear {swear_tx}")
+    return found_aid, assertion, False
+
+
+def challenge_deadline_safe(assertion: dict) -> bool:
+    """Require explicit wall-clock headroom before risking the challenger bond."""
+    try:
+        deadline = int(assertion["challenge_deadline_ts"])
+    except (KeyError, TypeError, ValueError):
+        print("ERROR: assertion has no valid challenge_deadline_ts; refusing challenge")
+        return False
+    remaining = deadline - int(time.time())
+    print(f"challenge deadline headroom: {remaining}s "
+          f"(required >= {CHALLENGE_SAFETY_HEADROOM_SECS}s)")
+    if remaining < CHALLENGE_SAFETY_HEADROOM_SECS:
+        print("ERROR: insufficient challenge deadline headroom; refusing challenger bond")
+        return False
+    return True
+
+
 def status_stage() -> int:
     client, account = get_client()
     state = load_state()
@@ -404,10 +849,11 @@ def status_stage() -> int:
     print(f"bond       : {gen(BOND)}")
 
     aid = state.get("assertion_id")
+    unverified_aid = state.get("assertion_id_unverified")
     if aid:
         print(f"\nassertion id: {aid}")
         try:
-            a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+            a = final_read(client, account, CONTRACT, "get_assertion", [aid])
             print(f"  status              : {a['status']}")
             print(f"  asserter_claimed    : {a.get('asserter_claimed')}")
             print(f"  asserter_pending    : {a.get('asserter_pending')}")
@@ -416,6 +862,36 @@ def status_stage() -> int:
             print(f"  payout_challenger   : {a.get('payout_challenger')}  ({gen(a.get('payout_challenger', 0))})")
         except Exception as exc:
             print(f"  get_assertion failed: {exc}")
+    elif unverified_aid:
+        swear_tx = state.get("swear_tx_unverified") or latest_stage_submission(state, "swear")
+        print(f"\nunverified assertion id: {unverified_aid}")
+        print(f"unverified swear tx   : {swear_tx or 'NOT RECORDED'}")
+        if swear_tx:
+            status, code = gen_tx_status(client, swear_tx)
+            print(f"  swear status        : {status} (code {code})")
+            if status == "ACCEPTED":
+                try:
+                    a = nonfinal_read(client, account, CONTRACT, "get_assertion",
+                                      [unverified_aid])
+                    print(f"  assertion status    : {a.get('status')}")
+                    print(f"  challenge deadline  : {a.get('challenge_deadline_ts')}")
+                except Exception as exc:
+                    print(f"  non-final assertion read failed: {exc}")
+        print("  action              : rerun 'challenge' immediately")
+    elif recorded_swear_ids(state):
+        print("\npersisted swear submissions:")
+        for tx in recorded_swear_ids(state):
+            status, code = gen_tx_status(client, tx)
+            suffix = ""
+            if status == "ACCEPTED":
+                suffix = " -- rerun 'challenge' immediately"
+            elif status == "FINALIZED" and is_finalized_no_effect(state, tx):
+                suffix = " -- reconciled no-effect; a fresh 'swear' may be preflighted"
+            elif status == "FINALIZED":
+                suffix = " -- rerun 'challenge' to adopt or reconcile no-effect"
+            elif execution_outcome(status) != WILL_NOT_EXECUTE:
+                suffix = " -- unresolved; rerun 'challenge' when ACCEPTED/FINALIZED"
+            print(f"  {tx}: {status} (code {code}){suffix}")
 
     for stage in ("swear_tx", "challenge_tx", "resolve_tx", "claim_tx", "delivery_tx", "attest_tx"):
         val = state.get(stage)
@@ -462,7 +938,7 @@ def swear_stage() -> int:
         return 1
 
     # Last gate before value leaves the wallet.
-    if swear_preflight(client, account) != 0:
+    if swear_preflight(client, account, state) != 0:
         return 1
 
     tx = client.write_contract(address=CONTRACT, function_name="swear",
@@ -471,10 +947,37 @@ def swear_stage() -> int:
     record_submission(state, "swear", tx)
     print(f"swear tx: {tx}")
 
+    # Swear is allowed to stop at ACCEPTED because the assertion's challenge window is
+    # already running. Only the bounded challenge-discovery path may consume this view;
+    # no payout or proof stage treats ACCEPTED as durable.
     result = poll(client, tx)
     print(f"  -> {result}")
 
-    if result not in GOOD.values():
+    if result == "ACCEPTED":
+        try:
+            candidate = adoption_preflight(
+                client, account, state,
+                matching_fn=matching_assertions_nonfinal,
+                permitted_accepted_tx=str(tx),
+            )
+        except (AdoptionRefused, AdoptionIndeterminate) as exc:
+            print(f"ERROR: ACCEPTED swear cannot be safely discovered: {exc}")
+            print(f"The swear id remains persisted in {STATE.name}; do not re-swear.")
+            return 1
+        if not candidate:
+            print("ERROR: ACCEPTED swear produced no uniquely matching assertion yet.")
+            print(f"The swear id remains persisted in {STATE.name}; do not re-swear.")
+            return 1
+        aid, assertion = candidate
+        if assertion.get("status") != "PENDING":
+            print(f"ERROR: ACCEPTED assertion is {assertion.get('status')}, expected PENDING")
+            return 1
+        persist_unverified_swear(state, tx, aid)
+        print(f"unverified assertion id: {aid}")
+        print("Run 'challenge' immediately; only that stage may use this ACCEPTED view.")
+        return 0
+
+    if result != "FINALIZED":
         # Deliberately NOT "the transaction did not execute, re-run swear". poll() returns
         # BAD codes, but also TIMEOUT for anything it has no vocabulary for -- and
         # ReadyToFinalize lands there. Such a transaction is still live: it may finalize
@@ -495,19 +998,17 @@ def swear_stage() -> int:
             print("This transaction may STILL execute and create an assertion. Do NOT")
             print("re-run 'swear': a second bond would be taken and you could end up with")
             print("two assertions for one proof, only one of which the state file knows.")
-            print("Wait for it to leave this status, then run:")
-            print("    .venv/bin/python scripts/recover_n4.py")
-            print("and adopt the resulting assertion instead of swearing again.")
+            print("Run 'challenge' now. It can recover this persisted swear when ACCEPTED")
+            print("(using the bounded latest-nonfinal path) or when FINALIZED (using durable")
+            print("peer-reconciled adoption), then submit the time-sensitive challenger bond.")
+            print("PENDING, UNDETERMINED, unknown, or unreachable states fail closed while")
+            print("preserving every id; use recover_n4.py for diagnosis and rerun challenge")
+            print("before the deadline. Do not re-swear.")
         return 1
 
-    try:
-        candidate = adoption_preflight(client, account, state)
-    except (AdoptionRefused, AdoptionIndeterminate) as exc:
-        print(f"ERROR: swear finalized but assertion adoption is unsafe: {exc}")
-        return 1
-    if candidate:
-        aid, a = candidate
-        state["swear_tx"] = str(tx)
+    promoted = promote_finalized_swear(client, account, state, tx)
+    if promoted:
+        aid, a = promoted
         next_stage = adopt_assertion(state, aid, a)
         print(f"assertion id: {aid}")
         print(f"next stage: {next_stage}")
@@ -544,7 +1045,7 @@ def adopt_stage() -> int:
         print(f"ERROR: state already holds assertion_id {state['assertion_id']}")
         return 1
 
-    ids = raw_read(client, account, CONTRACT, "list_assertions", [""])
+    ids = final_read(client, account, CONTRACT, "list_assertions", [""])
     if not any(str(i).lower() == aid.lower() for i in ids):
         print(f"ERROR: {aid} is not present on {CONTRACT}")
         return 1
@@ -580,19 +1081,27 @@ def challenge_stage() -> int:
     client, account = get_client()
     state = load_state()
 
-    aid = state.get("assertion_id")
-    if not aid:
-        print("ERROR: no assertion_id in state; run 'swear' first")
+    candidate = challenge_candidate(client, account, state)
+    if not candidate:
         return 1
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    aid, a, _ = candidate
     if a["status"] == "CHALLENGED" or a["status"] in (
             "RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE"):
-        next_stage = adopt_assertion(state, aid, a)
+        verified = finalized_challenge_state(
+            client, account, state,
+            {"CHALLENGED", "RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE"},
+        )
+        if not verified:
+            print("ERROR: challenge effect is visible but swear/challenge proof is not finalized")
+            return 1
+        next_stage = adopt_assertion(state, aid, verified)
         print("challenge already exists in durable state; no challenge sent")
         print(f"next stage: {next_stage}")
         return 0
     if a["status"] != "PENDING":
         print(f"ERROR: assertion status is {a['status']}, expected PENDING")
+        return 1
+    if not challenge_deadline_safe(a):
         return 1
 
     ckey = (os.environ.get("CHALLENGER_PRIVATE_KEY") or "").strip()
@@ -616,11 +1125,13 @@ def challenge_stage() -> int:
     tx = challenger_client.write_contract(address=CONTRACT, function_name="challenge",
                                          args=[aid], value=BOND)
     record_submission(state, "challenge", tx)
+    state["challenge_tx_unverified"] = str(tx)
+    save_state(state)
     print(f"challenge tx: {tx}")
-    result = poll(challenger_client, tx)
+    result = poll(challenger_client, tx, finalized_only=True)
     print(f"  -> {result}")
 
-    if result not in GOOD.values():
+    if result != "FINALIZED":
         # Deliberately NOT branching on BAD: UNDETERMINED is in BAD, yet its bond stays
         # committed by consensus. "Consensus decided" and "the money is safe" are different
         # questions, and answering the second with the first is what cost three bonds.
@@ -638,15 +1149,14 @@ def challenge_stage() -> int:
             print("wait for the transaction to resolve before considering any retry.")
         return 1
 
-    # Confirm from durable state, not from the consensus status alone.
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
-    if a["status"] != "CHALLENGED":
-        print(f"ERROR: consensus accepted but status is {a['status']}, expected CHALLENGED")
+    # Both transactions and the exact challenger binding must now be durable. The swear
+    # can still lag even though challenge finalized, so this may intentionally stop and
+    # let a later invocation reconcile rather than promote partial success.
+    verified = finalized_challenge_state(client, account, state, {"CHALLENGED"})
+    if not verified:
+        print("ERROR: challenge finalized but finalized swear/assertion state is incomplete")
         return 1
-
-    state["challenge_tx"] = str(tx)
-    save_state(state)
-    print(f"assertion is CHALLENGED by {a.get('challenger')}")
+    print(f"assertion is durably CHALLENGED by {verified.get('challenger')}")
     return 0
 
 
@@ -658,17 +1168,24 @@ def resolve_stage() -> int:
     if not aid:
         print("ERROR: no assertion_id; run earlier stages first")
         return 1
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    a = finalized_challenge_state(
+        client, account, state, {"CHALLENGED"} | RESOLVED_ASSERTION_STATUSES)
+    if not a:
+        return 1
     if a["status"] in ("RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE"):
+        finalized_tx = finalized_stage_submission(client, state, "resolve")
+        if not finalized_tx:
+            print("ERROR: resolution effect is visible but no submitted resolve is FINALIZED")
+            return 1
         next_stage = adopt_assertion(state, aid, a)
+        state["resolve_tx"] = finalized_tx
+        save_state(state)
         print(f"resolution already exists in durable state; no resolve sent")
         print(f"next stage: {next_stage}")
         return 0
     if a["status"] != "CHALLENGED":
         print(f"ERROR: assertion status is {a['status']}, expected CHALLENGED")
         return 1
-    state.setdefault("challenge_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
-    save_state(state)
     if refuse_stage_resubmit(client, state, "resolve", a):
         return 1
 
@@ -680,14 +1197,14 @@ def resolve_stage() -> int:
     tx = client.write_contract(address=CONTRACT, function_name="resolve", args=[aid])
     record_submission(state, "resolve", tx)
     print(f"resolve tx: {tx}")
-    result = poll(client, tx, secs=180)
+    result = poll(client, tx, secs=180, finalized_only=True)
     print(f"  -> {result}")
 
     # resolve() takes no bond, so a retry costs only gas -- but it is NOT free of
     # consequence: a resolve that is merely undecided may still execute and settle the
     # assertion, and a second resolve racing it would have this stage record a tx id that
     # did not produce the settlement it claims. Verify from chain before retrying.
-    if result not in GOOD.values():
+    if result != "FINALIZED":
         status, _ = gen_tx_status(client, tx)
         outcome = execution_outcome(status)
         print(f"\nSTOP: resolve did not reach a GOOD status (poll={result}, chain={status}).")
@@ -701,7 +1218,7 @@ def resolve_stage() -> int:
             print("the transaction reaches a terminal status.")
         return 1
 
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    a = final_read(client, account, CONTRACT, "get_assertion", [aid])
     label = a.get("label")
     print(f"\nlabel: {label}")
 
@@ -728,16 +1245,23 @@ def claim_stage() -> int:
         print("ERROR: no assertion_id; run/adopt earlier stages first")
         return 1
 
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    a = finalized_challenge_state(client, account, state, RESOLVED_ASSERTION_STATUSES)
+    if not a:
+        return 1
     if a["status"] not in ("RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE"):
         print(f"ERROR: assertion not resolved (status={a['status']})")
         return 1
     if a.get("label") != "FALSE":
         print(f"ERROR: label is {a.get('label')}, expected FALSE")
         return 1
-    state.setdefault("resolve_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
     if a.get("challenger_pending") or a.get("challenger_claimed"):
+        finalized_tx = finalized_stage_submission(client, state, "claim")
+        if not finalized_tx:
+            print("ERROR: claim effect is visible but no submitted claim is FINALIZED")
+            return 1
         next_stage = adopt_assertion(state, aid, a)
+        state["claim_tx"] = finalized_tx
+        save_state(state)
         print("claim already exists in durable state; no claim sent")
         print(f"next stage: {next_stage}")
         return 0
@@ -755,10 +1279,10 @@ def claim_stage() -> int:
                                          args=[aid])
     record_submission(state, "claim", tx)
     print(f"claim_challenger tx: {tx}")
-    result = poll(challenger_client, tx)
+    result = poll(challenger_client, tx, finalized_only=True)
     print(f"  -> {result}")
 
-    if result not in GOOD.values():
+    if result != "FINALIZED":
         status, _ = gen_tx_status(challenger_client, tx)
         outcome = execution_outcome(status)
         print(f"\nSTOP: claim did not reach a GOOD status (poll={result}, chain={status}).")
@@ -773,7 +1297,7 @@ def claim_stage() -> int:
             print("produce two claims for one payout. Run 'status' and wait for it to settle.")
         return 1
 
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    a = final_read(client, account, CONTRACT, "get_assertion", [aid])
     if not a.get("challenger_pending"):
         print(f"ERROR: claim landed but challenger_pending={a.get('challenger_pending')}")
         print(f"       challenger_claimed={a.get('challenger_claimed')}, "
@@ -795,13 +1319,25 @@ def deliver_stage() -> int:
     if not aid:
         print("ERROR: no assertion_id; run earlier stages first")
         return 1
-
-    # Read the obligation up front: the recovery path below must compare a candidate
-    # transaction against the payout the contract actually owes, not against state.
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
     if account.address.lower() != ASSERTER.lower():
         print(f"ERROR: must run as asserter/relayer {ASSERTER}, got {account.address}")
         return 1
+    if not finalized_challenge_state(
+            client, account, state, RESOLVED_ASSERTION_STATUSES):
+        return 1
+
+    # An irreversible L1 payout is permitted only after the actual claim submission is
+    # FINALIZED. ACCEPTED plus visible latest-nonfinal state is never sufficient.
+    finalized_claim = finalized_stage_submission(client, state, "claim")
+    if not finalized_claim:
+        print("ERROR: no submitted claim_challenger transaction is FINALIZED; refusing delivery")
+        return 1
+    state["claim_tx"] = finalized_claim
+    save_state(state)
+
+    # Re-read the exact obligation from finalized contract state after proving claim
+    # finality. This is the only state allowed to authorize the L1 send.
+    a = final_read(client, account, CONTRACT, "get_assertion", [aid])
     existing_delivery = state.get("delivery_tx")
     if a.get("challenger_claimed") and not a.get("challenger_pending"):
         ref = str(a.get("delivery_ref") or "")
@@ -831,7 +1367,6 @@ def deliver_stage() -> int:
         return 1
     owed = int(a["payout_challenger"])
     to = a["challenger"]
-    state.setdefault("claim_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
     state["expected_payout"] = owed
     save_state(state)
 
@@ -975,15 +1510,22 @@ def attest_stage() -> int:
     if account.address.lower() != ASSERTER.lower():
         print(f"ERROR: attestation must use relayer {ASSERTER}, got {account.address}")
         return 1
+    if not finalized_challenge_state(
+            client, account, state, RESOLVED_ASSERTION_STATUSES):
+        return 1
     # Re-derive EVERY fact from chain before attesting. The cached balance delta is used
     # only as a corroborating check when it exists: a delivery recovered after a crash has
     # no before-balance, and refusing to attest a genuine, mined, matching transfer merely
     # because a local number is missing would strand a real payout as permanently
     # unattestable. Chain is the authority; state is a note-to-self.
     relayer_client = create_client(chain=testnet_bradbury, account=account)
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    a = final_read(client, account, CONTRACT, "get_assertion", [aid])
     if (a.get("challenger_claimed") and not a.get("challenger_pending")
             and str(a.get("delivery_ref") or "").lower() == tx_hash.lower()):
+        finalized_attest = finalized_stage_submission(client, state, "attest")
+        if not finalized_attest:
+            print("ERROR: attestation effect is visible but no confirm_delivery tx is FINALIZED")
+            return 1
         try:
             verify_cached_delivery(
                 client, account, relayer_client,
@@ -995,17 +1537,27 @@ def attest_stage() -> int:
         except DeliveryUnverified as exc:
             print(f"ERROR: durable attestation exists but L1 evidence is invalid: {exc}")
             return 1
-        state["attest_tx"] = "RECOVERED_FROM_DURABLE_ASSERTION_STATE"
+        state["attest_tx"] = finalized_attest
         state.pop("attest_tx_unverified", None)
         save_state(state)
         print("attestation already present in durable state; no attest sent")
         return 0
-    if state.get("attest_tx"):
-        print(f"ERROR: local state says already attested but durable state disagrees: "
-              f"{state['attest_tx']}")
-        return 1
     if refuse_stage_resubmit(client, state, "attest", a, delivery_tx=tx_hash):
         return 1
+
+    # Older state files promoted `attest_tx` before durable readback. When finalized
+    # state still proves NO_EFFECT, classify every recorded id above. Only after all are
+    # FINALIZED/no-effect or terminal/no-effect may the legacy success marker be
+    # demoted and one retry proceed; ACCEPTED/UNDETERMINED/unknown remain blockers.
+    legacy_attest = state.get("attest_tx")
+    if legacy_attest:
+        submissions = state.setdefault("submissions", {}).setdefault("attest", [])
+        if is_tx_id(legacy_attest) and legacy_attest not in submissions:
+            submissions.append(legacy_attest)
+        state["attest_tx_unverified"] = legacy_attest
+        state.pop("attest_tx", None)
+        save_state(state)
+        print(f"legacy attest_tx {legacy_attest} reconciled as durable no-effect; retrying")
 
     expected_from_state = state.get("expected_payout")
     expected_payout = int(expected_from_state if expected_from_state is not None
@@ -1043,7 +1595,7 @@ def attest_stage() -> int:
         print("no balance delta recorded (delivery recovered after a crash);")
         print("proof rests on the chain-verified sender, recipient, amount and receipt.")
 
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    a = final_read(client, account, CONTRACT, "get_assertion", [aid])
     if not a.get("challenger_pending") or a.get("challenger_claimed"):
         print(f"ERROR: assertion state changed (pending={a.get('challenger_pending')}, "
               f"claimed={a.get('challenger_claimed')})")
@@ -1056,15 +1608,15 @@ def attest_stage() -> int:
     state["attest_tx_unverified"] = str(atx)
     save_state(state)
     print(f"confirm_delivery tx: {atx}")
-    result = poll(client, atx)
+    result = poll(client, atx, finalized_only=True)
     print(f"  -> {result}")
-    if result not in GOOD.values():
+    if result != "FINALIZED":
         print("Attestation submission remains recorded but is not durable success.")
         return 1
 
     for _ in range(5):
         time.sleep(2)
-        a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+        a = final_read(client, account, CONTRACT, "get_assertion", [aid])
         if (a.get("challenger_claimed") and not a.get("challenger_pending")
             and str(a.get("delivery_ref") or "").lower() == tx_hash.lower()):
             break
@@ -1090,6 +1642,17 @@ def verify_stage() -> int:
     if not aid:
         print("ERROR: no assertion_id in state")
         return 1
+    attest_tx = state.get("attest_tx")
+    if not is_tx_id(attest_tx):
+        print("ERROR: verify requires an actual confirm_delivery transaction id")
+        return 1
+    if not finalized_challenge_state(
+            client, account, state, RESOLVED_ASSERTION_STATUSES):
+        return 1
+    attest_status, _ = gen_tx_status(client, attest_tx)
+    if attest_status != "FINALIZED":
+        print(f"ERROR: confirm_delivery {attest_tx} is {attest_status}, not FINALIZED")
+        return 1
 
     print("=" * 72)
     print("N4 TWO-PARTY PROOF VERIFICATION TRANSCRIPT")
@@ -1104,7 +1667,7 @@ def verify_stage() -> int:
     print(f"\nassertion id  : {aid}")
 
     try:
-        a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+        a = final_read(client, account, CONTRACT, "get_assertion", [aid])
     except Exception as exc:
         print(f"ERROR: get_assertion failed: {exc}")
         return 1

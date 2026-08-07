@@ -15,6 +15,7 @@ the gate would be useless rather than safe.
 No network, no keys, no genlayer_py client: raw_read and the w3 handle are replaced
 with fakes so each individual fact can be falsified in isolation.
 """
+import json
 import sys
 from pathlib import Path
 
@@ -100,7 +101,7 @@ def fake_chain(monkeypatch):
     def ids_for(addr):
         return box["ids"] if str(addr).lower() == CONTRACT.lower() else []
 
-    def fake_raw_read(client, account, addr, fn, args):
+    def fake_raw_read(client, account, addr, fn, args, *variant):
         if fn == "list_assertions":
             return ids_for(addr)
         if fn == "get_assertion":
@@ -297,6 +298,81 @@ def test_finalized_confirm_with_no_effect_can_retry():
 def test_undetermined_confirm_still_blocks_retry():
     """UNDETERMINED confirm_delivery may be re-evaluated and cannot be duplicated."""
     assert rp.confirm_retry_blocked("UNDETERMINED") is True
+
+
+def test_relay_accepted_confirm_never_resends_or_confirms_until_final_retry(
+        monkeypatch, tmp_path):
+    """Accepted confirm state cannot promote success; FINALIZED/no-effect retries once."""
+    state_path = tmp_path / ".relay_state.json"
+    key = rp.ledger_key(CONTRACT, AID, ROLE)
+    state_path.write_text(json.dumps({
+        key: {"delivered": True, "tx": TX, "amount": AMOUNT, "to": CHALLENGER,
+              "confirm_submissions": ["0x" + "c" * 64]},
+    }))
+    monkeypatch.setattr(rp, "STATE", state_path)
+    monkeypatch.setenv("RELAYER_PRIVATE_KEY", "0x01")
+    monkeypatch.setattr(rp, "addr", lambda: CONTRACT)
+    monkeypatch.setattr(rp, "create_account", lambda key: type(
+        "Account", (), {"address": RELAYER})())
+
+    class BaseClient:
+        def __init__(self):
+            self.write_calls = []
+            self.provider = object()
+
+    base = BaseClient()
+    relayer = BaseClient()
+    relayer.write_contract = lambda **kwargs: (
+        relayer.write_calls.append(kwargs) or "0x" + "d" * 64)
+    monkeypatch.setattr(rp, "get_client", lambda: (base, type(
+        "Account", (), {"address": RELAYER})()))
+    monkeypatch.setattr(rp, "create_client", lambda **kwargs: relayer)
+    monkeypatch.setattr(rp, "send_native", lambda *args, **kwargs: pytest.fail(
+        "existing delivery tx must never trigger a second L1 send"))
+    monkeypatch.setattr(rp, "verify_cached_delivery", lambda *args, **kwargs: FakeReceipt())
+    monkeypatch.setattr(rp, "poll", lambda *args, **kwargs: (
+        pytest.fail("confirm poll must require finalized_only=True")
+        if kwargs.get("finalized_only") is not True else "FINALIZED"))
+
+    status = {"value": "ACCEPTED"}
+    read_variants = []
+    first = assertion(pending=True, claimed=False)
+    after_retry = assertion(pending=False, claimed=True)
+    after_retry["delivery_ref"] = TX
+    reads = {"count": 0}
+
+    def fake_raw_read(client, account, contract, fn, args, *variant):
+        read_variants.append(variant[0] if variant else None)
+        # ACCEPTED state is immediately visible to latest-nonfinal, but it is not
+        # durable and must never be used to promote the ledger.
+        if variant != ("latest-final",):
+            return [AID] if fn == "list_assertions" else after_retry
+        if fn == "list_assertions":
+            return [AID]
+        reads["count"] += 1
+        return first if reads["count"] == 1 else after_retry
+
+    monkeypatch.setattr(rp, "raw_read", fake_raw_read)
+    monkeypatch.setattr(rp, "gen_tx_status", lambda *_: (
+        status["value"], 5 if status["value"] == "ACCEPTED" else 7))
+    monkeypatch.setattr(rp.sys, "argv", ["relay_payouts.py"])
+
+    # ACCEPTED is unresolved: no confirm write and no local confirmed marker.
+    assert rp.main() == 0
+    saved = json.loads(state_path.read_text())
+    assert not saved[key].get("confirmed")
+    assert relayer.write_calls == []
+
+    # FINALIZED plus pending/unclaimed finalized state proves no effect and allows one
+    # confirm retry; the retry is only successful after its own final readback.
+    status["value"] = "FINALIZED"
+    reads["count"] = 0
+    assert rp.main() == 0
+    saved = json.loads(state_path.read_text())
+    assert len(relayer.write_calls) == 1
+    assert saved[key]["confirmed"] is True
+    assert saved[key]["confirm_tx"] == "0x" + "d" * 64
+    assert read_variants and set(read_variants) == {"latest-final"}
 
 
 # --------------------------------------------------------------------------- #

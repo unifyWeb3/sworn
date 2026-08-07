@@ -75,7 +75,7 @@ def gen(v):
 def safe_read(client, account, fn, args):
     """gen_call read that reports failure instead of aborting the whole probe."""
     try:
-        return raw_read(client, account, ADDRESS, fn, args), None
+        return raw_read(client, account, ADDRESS, fn, args, "latest-final"), None
     except Exception as exc:
         return None, compact_error(exc)
 

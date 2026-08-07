@@ -87,7 +87,12 @@ def get_client():
     return client, account
 
 
-def poll(client, tx, secs=900):
+def poll(client, tx, secs=900, finalized_only=False):
+    """Poll a GenLayer transaction.
+
+    `finalized_only=True` deliberately ignores ACCEPTED. Callers that promote durable
+    stage success or trigger irreversible off-chain effects must use that mode.
+    """
     t0, last = time.time(), None
     while time.time() - t0 < secs:
         res = client.provider.make_request(
@@ -96,18 +101,20 @@ def poll(client, tx, secs=900):
         if c != last:
             print(f"  [{int(time.time()-t0)}s] {res.get('status')} ({c})")
             last = c
-        if c in GOOD or c in BAD:
+        if c == 7 or (c == 5 and not finalized_only) or c in BAD:
             return GOOD.get(c) or BAD.get(c)
         time.sleep(5)
     return f"TIMEOUT(last={last})"
 
 
-def raw_read(client, account, addr, fn, args):
+def raw_read(client, account, addr, fn, args,
+             transaction_hash_variant="latest-nonfinal"):
     """Read a @gl.public.view via raw gen_call (SDK read_contract is broken on Bradbury v0.18)."""
     data = [A.calldata.encode(A.make_calldata_object(method=fn, args=args, kwargs=None)), b"\x00"]
     resp = client.provider.make_request(method="gen_call", params=[{
         "type": "read", "to": str(addr), "from": account.address,
-        "data": A.serialize(data), "transaction_hash_variant": "latest-nonfinal"}])
+        "data": A.serialize(data),
+        "transaction_hash_variant": transaction_hash_variant}])
     res = resp["result"]
     payload = res.get("data") if isinstance(res, dict) else res
     hexstr = payload if str(payload).startswith("0x") else "0x" + str(payload)

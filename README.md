@@ -235,12 +235,13 @@ repo is built around, not an afterthought.
   the relayer's honesty: the contract cannot verify an L1 hash from inside, so
   `scripts/relay_payouts.py` waits for the delivery receipt and refuses to attest without one.
   This repository preserves a live example of what a *false* attestation looks like, and why
-  that check exists ([`docs/LIVE-PROOF.md`](docs/LIVE-PROOF.md)). The corrected path is proven
-  live on the published deployment: delivery tx `0xcb58cda1…` mined (`status 0x1`, `0.039 GEN`),
-  attestation Finalized, and `delivery_ref` reads back as a transaction that actually exists.
-  That run was a self-transfer — one account held both sides — so it demonstrates the mechanism,
-  not value crossing between two independent parties; the addendum in `docs/LIVE-PROOF.md` says
-  so explicitly.
+  that check exists ([`docs/LIVE-PROOF.md`](docs/LIVE-PROOF.md)). The corrected path is now
+  proven end to end on the published deployment with two distinct parties: asserter/relayer
+  `0x3211d141…` delivered **0.039000 GEN** to challenger `0xF7f8eD86…` in L1 transaction
+  `0xfd9c0260…`, the challenger balance rose by exactly **0.039000 GEN**, the attestation
+  Finalized, and `delivery_ref` reads back as that successful transaction. The complete
+  transaction lineage and verification transcript are in the 2026-08-07 addendum to
+  [`docs/LIVE-PROOF.md`](docs/LIVE-PROOF.md#addendum--2026-08-07-independent-recipient-relayer-payout).
   Capability is proved, not declared: `register_onchain_recipient()` only accepts a caller
   whose `sender_address != origin_address`, which only an internal (contract-originated) call
   can satisfy, so a wallet cannot route its own payout into a transfer that would silently

@@ -5,6 +5,12 @@ contracts and docs as a Builder Program reviewer would, ignoring prior summaries
 
 ## Verdict: **NO-GO as it stands** — the code is ready, the repository is not
 
+> **Current status — 2026-08-07: GO.** This verdict records the state at the time of
+> the original audit. Publishing/consistency blockers B1–B5 were closed in commit
+> `dd027e3`, and N4 is now fully closed by a finalized independent-recipient payout on
+> the published deployment. See [Status of this audit](#6-status-of-this-audit--2026-08-05)
+> and the 2026-08-07 addendum in [`LIVE-PROOF.md`](LIVE-PROOF.md#addendum--2026-08-07-independent-recipient-relayer-payout).
+
 The four requested changes are all genuinely implemented, tested, and (where the network
 allowed) proven on chain. **Every blocking item below is a publishing/consistency
 problem, not a protocol problem.** None requires touching contract logic. Estimated
@@ -158,7 +164,7 @@ relayer.
 **not** settled; the message misdescribes the state a caller is in, and the escrow
 deliberately distinguishes those two states everywhere else.
 
-### N4 — The relayer delivery leg is unproven live
+### N4 — The relayer delivery leg was initially unproven live — **CLOSED**
 
 Not a code defect: plain L1 transfers were not being mined during the proof run,
 confirmed against a quiet account with a clean nonce. Disclosed in `docs/LIVE-PROOF.md`.
@@ -172,6 +178,15 @@ story with no live evidence behind it.
 > run was a self-transfer — asserter, challenger and relayer were one account — so
 > value crossing between two independent parties remains undemonstrated. See the
 > addendum in `docs/LIVE-PROOF.md`.
+
+> **Fully resolved, 2026-08-07.** A fresh assertion used distinct accounts for the
+> asserter/relayer (`0x3211d141…`) and challenger/recipient (`0xF7f8eD86…`). The false
+> assertion resolved for the challenger, the **0.039000 GEN** claim Finalized, L1
+> delivery transaction `0xfd9c0260…` succeeded in block `16887273`, the challenger
+> balance increased by exactly **0.039000 GEN**, attestation transaction
+> `0xa5f9fffb…` Finalized, and the contract reads that L1 hash back as `delivery_ref`.
+> The runner's final verification reports `PROOF COMPLETE`. Full transaction lineage
+> and balance evidence: the 2026-08-07 addendum in `docs/LIVE-PROOF.md`.
 
 ### N5 — Minor
 
@@ -221,7 +236,7 @@ README passages in B3.
 4. Correct `docs/FRONTEND.md` and `docs/FINALIZATION_RATE.md` (B5).
 5. Add one paragraph on stranded relayer-route custody (N1) and scope the two README
    claims (N2).
-6. Optionally re-run the relayer delivery leg once the network settles (N4).
+6. Re-run the relayer delivery leg with an independent recipient once the network settles (N4).
 
 After 1–5 this is a **GO**. The protocol work itself needs nothing further.
 
@@ -230,10 +245,11 @@ After 1–5 this is a **GO**. The protocol work itself needs nothing further.
 ## 6. Status of this audit — 2026-08-05
 
 Items 1–5 were completed in commit `dd027e3` and tagged `submission-v1.1`. Item 6 was
-run on 2026-08-03 and is partially closed (see N4 above). The remaining known gaps are
-both recorded rather than fixed:
+first run as a self-transfer on 2026-08-03, then completed with an independent recipient
+on 2026-08-07 (see N4 and `docs/LIVE-PROOF.md`). The final audit status is **GO**. The
+only deferred item below is non-blocking and does not affect settlement correctness:
 
 | item | state |
 |---|---|
 | N3 — `ERR_ALREADY_SETTLED` misdescribes a *pending* escrow | **open, deferred to v2.** It is a wrong error string, not wrong behaviour; fixing it means a contract edit, a redeploy, repointing every surface again, and invalidating the live proof that currently reads back against `0x74Cd8e75…`. Not worth reopening the B1 cycle for. |
-| N4 — two-party relayer delivery | **open.** Mechanism proven; independent-recipient value transfer not yet demonstrated. |
+| N4 — two-party relayer delivery | **closed 2026-08-07.** Distinct-party `0.039000 GEN` transfer, finalized attestation, contract readback and exact recipient balance delta all verified. |
