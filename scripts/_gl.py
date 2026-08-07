@@ -23,6 +23,60 @@ EXPLORER = "https://explorer-bradbury.genlayer.com"
 GOOD = {5: "ACCEPTED", 7: "FINALIZED"}
 BAD = {6: "UNDETERMINED", 8: "CANCELED", 12: "VALIDATORS_TIMEOUT", 13: "LEADER_TIMEOUT"}
 
+# Outcome of a submitted GenLayer transaction, for the ONE question a retry turns on:
+# can this submission still execute and create state?
+#
+# GOOD/BAD above answer a different question -- "did consensus decide?" -- and conflating
+# the two is what allowed three unrecorded `swear` submissions during the 2026-08-05
+# validator stall. FINALIZED is in GOOD, yet one of those finalized with no GenVM
+# execution at all; UNDETERMINED is in BAD, yet its bond is still held by consensus.
+# Neither status, on its own, licenses a resubmit.
+MAY_STILL_EXECUTE = "MAY_STILL_EXECUTE"  # not terminal; an assertion may yet appear
+WILL_NOT_EXECUTE = "WILL_NOT_EXECUTE"    # terminal AND cannot create state
+UNKNOWN_OUTCOME = "UNKNOWN_OUTCOME"      # unrecognised/unreachable -- treat as dangerous
+
+# Terminal and incapable of producing an assertion. UNDETERMINED is included because
+# consensus abandoned the transaction -- but see the bond caveat above: "will not
+# execute" is NOT "no funds are outstanding", and callers must not read it that way.
+_TERMINAL_NO_EXEC = {"UNDETERMINED", "CANCELED", "VALIDATORS_TIMEOUT", "LEADER_TIMEOUT"}
+
+# Explicitly in-flight. Listed for documentation; anything unrecognised lands in
+# UNKNOWN_OUTCOME anyway, which is treated with the same caution.
+_IN_FLIGHT = {"PENDING", "PROPOSING", "COMMITTING", "REVEALING", "ACTIVATED",
+              "READYTOFINALIZE", "READY_TO_FINALIZE", "ACCEPTED"}
+
+
+def gen_tx_status(client, tx):
+    """Raw status of a GenLayer transaction id. Returns (status_string, status_code).
+
+    Returns ("UNREACHABLE", None) if the node cannot be queried -- deliberately NOT an
+    exception, so callers fail closed on a network blip instead of crashing into a
+    retry path.
+    """
+    try:
+        res = client.provider.make_request(
+            method="gen_getTransactionStatus", params=[{"txId": tx}]).get("result") or {}
+    except Exception:
+        return "UNREACHABLE", None
+    if not res:
+        return "UNREACHABLE", None
+    return str(res.get("status") or "UNKNOWN").upper(), res.get("statusCode")
+
+
+def execution_outcome(status: str) -> str:
+    """Classify a GenLayer status for retry-safety. Fail CLOSED on anything unfamiliar.
+
+    FINALIZED/ACCEPTED are deliberately NOT WILL_NOT_EXECUTE: a finalized transaction may
+    have executed and created an assertion, so the caller must go look rather than assume.
+    Only a positive on-chain reconciliation may downgrade those.
+    """
+    s = (status or "").upper().replace(" ", "")
+    if s in _TERMINAL_NO_EXEC:
+        return WILL_NOT_EXECUTE
+    if s in _IN_FLIGHT or s in ("FINALIZED",):
+        return MAY_STILL_EXECUTE
+    return UNKNOWN_OUTCOME
+
 
 def get_client():
     key = (os.environ.get("ACCOUNT_PRIVATE_KEY") or "").strip()

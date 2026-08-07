@@ -43,13 +43,36 @@ from pathlib import Path
 from genlayer_py import create_account, create_client, testnet_bradbury
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _gl import get_client, raw_read  # noqa: E402
+from _gl import (GOOD, WILL_NOT_EXECUTE, execution_outcome, gen_tx_status,  # noqa: E402
+                 get_client, poll, raw_read)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEP = ROOT / "deploy" / "sworn.deployment.json"
 STATE = ROOT / "scripts" / ".relay_state.json"
 RESOLVED_STATUSES = ("RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE")
 CHAIN_ID = 4221
+
+# Maps role to the assertion field holding the payout amount and the recipient address.
+PAYOUT_FIELD = {
+    "asserter": "payout_asserter",
+    "challenger": "payout_challenger",
+    "protocol": "protocol_fee",
+}
+RECIPIENT_FIELD = {
+    "asserter": "asserter",
+    "challenger": "challenger",
+    "protocol": None,  # protocol fee goes to params().admin
+}
+PENDING_FIELD = {
+    "asserter": "asserter_pending",
+    "challenger": "challenger_pending",
+    "protocol": "protocol_fee_pending",
+}
+CLAIMED_FIELD = {
+    "asserter": "asserter_claimed",
+    "challenger": "challenger_claimed",
+    "protocol": "protocol_fee_claimed",
+}
 
 
 def addr() -> str:
@@ -65,10 +88,134 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
-    STATE.write_text(json.dumps(state, indent=2))
+    tmp = STATE.with_name(STATE.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    os.replace(tmp, STATE)
 
 
-def send_native(relayer_client, relayer_account, to: str, amount: int) -> str:
+def ledger_key(contract: str, aid: str, role: str, chain_id: int = CHAIN_ID) -> str:
+    """Namespace every ledger record by chain + contract + assertion + role.
+
+    The old key was f"{aid}:{role}", which silently assumed assertion ids are unique
+    across all time. They are not: they are derived per-deployment, so a redeploy can
+    mint the same id again. A bare key lets a delivery receipt from a RETIRED contract
+    be produced as evidence for a fresh assertion that merely shares its id -- the
+    contract would then mark a payout delivered against money that went somewhere else
+    entirely. Binding the key to chain + address makes cross-deployment reuse
+    impossible by construction rather than by vigilance.
+    """
+    return f"{chain_id}:{contract.lower()}:{aid.lower()}:{role}"
+
+
+class DeliveryUnverified(Exception):
+    """A cached delivery could not be proven against chain. Never attest past this."""
+
+
+def verify_cached_delivery(client, account, relayer_client, contract, aid, role,
+                           tx_hash, expected_to, expected_amount, relayer_address,
+                           expected_state="pending"):
+    """Re-derive EVERY fact about a cached delivery from chain before attesting it.
+
+    send_native() is rigorous, but its rigor only ever applied to the fresh-send path.
+    The crash-recovery path -- a ledger record carrying a tx hash but no `confirmed`
+    flag -- previously went straight to confirm_delivery() with the cached hash and no
+    chain lookup at all. That is exactly the state a killed run leaves behind, and the
+    hash it left may name a transaction that was never mined, was mined to a different
+    recipient, or belongs to an entirely different deployment.
+
+    A hash in a local JSON file is a note-to-self, not proof. This function is what
+    turns it back into proof, or refuses.
+    """
+    def fail(msg):
+        raise DeliveryUnverified(f"{aid} {role}: {msg}")
+
+    if role not in PAYOUT_FIELD:
+        fail(f"unknown payout role {role!r}")
+    if expected_state not in ("pending", "claimed"):
+        fail(f"unknown expected assertion state {expected_state!r}")
+
+    # -- assertion side: is this payout a real obligation on this deployment? ------
+    live_ids = raw_read(client, account, contract, "list_assertions", [""])
+    if not any(str(i).lower() == aid.lower() for i in live_ids):
+        fail(f"assertion is absent from deployment {contract} -- cached record belongs "
+             "to a different (likely retired) contract")
+    try:
+        a = raw_read(client, account, contract, "get_assertion", [aid])
+    except Exception as exc:
+        fail(f"get_assertion failed on the current deployment: {exc}")
+    if a["status"] not in RESOLVED_STATUSES:
+        fail(f"assertion is {a['status']}, not resolved")
+    pending_field = PENDING_FIELD[role]
+    claimed_field = CLAIMED_FIELD[role]
+    pending = bool(a.get(pending_field))
+    claimed = bool(a.get(claimed_field))
+    if expected_state == "pending":
+        if not pending:
+            fail(f"{pending_field} is False -- nothing is awaiting delivery")
+        if claimed:
+            fail(f"{claimed_field} is already True -- attesting again would double-count")
+    else:
+        if pending:
+            fail(f"{pending_field} is still True after attestation")
+        if not claimed:
+            fail(f"{claimed_field} is still False after attestation")
+        delivery_ref = str(a.get("delivery_ref") or "")
+        if delivery_ref.lower() != str(tx_hash).lower():
+            fail(f"delivery_ref is {delivery_ref!r}, expected {tx_hash}")
+    live_amount = int(a[PAYOUT_FIELD[role]])
+    if expected_amount is not None and live_amount != int(expected_amount):
+        fail(f"payout changed: ledger says {expected_amount}, chain says {live_amount}")
+    recipient_field = RECIPIENT_FIELD[role]
+    if recipient_field is None:
+        live_to = str(raw_read(client, account, contract, "params", [])["admin"])
+    else:
+        live_to = str(a[recipient_field])
+    if expected_to is not None and live_to.lower() != str(expected_to).lower():
+        fail(f"recipient changed: ledger says {expected_to}, chain says {live_to}")
+
+    # -- transaction side: did the money actually move, exactly as recorded? -------
+    w3 = relayer_client.w3
+    try:
+        tx = w3.eth.get_transaction(tx_hash)
+    except Exception:
+        tx = None
+    if tx is None:
+        fail(f"cached delivery {tx_hash} is not on chain -- refusing to attest a "
+             "transaction the node has never seen")
+    try:
+        receipt = w3.eth.get_transaction_receipt(tx_hash)
+    except Exception:
+        receipt = None
+    if receipt is None:
+        fail(f"cached delivery {tx_hash} has no receipt -- still pending or dropped")
+    if receipt.blockNumber is None:
+        fail(f"cached delivery {tx_hash} is not mined")
+    if receipt.status != 1:
+        fail(f"cached delivery {tx_hash} reverted (status {receipt.status})")
+    try:
+        node_chain = int(w3.eth.chain_id)
+    except Exception as exc:
+        fail(f"could not re-derive connected chain id: {exc}")
+    if node_chain != CHAIN_ID:
+        fail(f"connected node is chain {node_chain}, expected {CHAIN_ID}")
+    if str(tx["from"]).lower() != str(relayer_address).lower():
+        fail(f"cached delivery {tx_hash} was sent by {tx['from']}, not the configured "
+             f"relayer {relayer_address}")
+    if not tx.to or str(tx.to).lower() != live_to.lower():
+        fail(f"cached delivery {tx_hash} paid {tx.to}, expected {live_to}")
+    if int(tx.value) != live_amount:
+        fail(f"cached delivery {tx_hash} moved {tx.value} wei, expected {live_amount}")
+    tx_chain = tx.get("chainId") if hasattr(tx, "get") else None
+    if tx_chain is None:
+        fail(f"cached delivery {tx_hash} has no chainId in its signed transaction")
+    cid = int(tx_chain, 16) if isinstance(tx_chain, str) else int(tx_chain)
+    if cid != CHAIN_ID:
+        fail(f"cached delivery {tx_hash} is on chain {cid}, expected {CHAIN_ID}")
+    return receipt
+
+
+def send_native(relayer_client, relayer_account, to: str, amount: int,
+                on_broadcast=None) -> str:
     """Plain signed L1 transfer -- the only way to get GEN into a wallet here.
 
     Returns only once the transfer is CONFIRMED on chain with status 1. This is
@@ -100,6 +247,10 @@ def send_native(relayer_client, relayer_account, to: str, amount: int) -> str:
     h = tx_hash.hex() if hasattr(tx_hash, "hex") else str(tx_hash)
     if not h.startswith("0x"):
         h = "0x" + h
+    # The transfer may mine even if this process dies during the receipt wait. Give the
+    # caller the hash synchronously so it can durably record the broadcast first.
+    if on_broadcast is not None:
+        on_broadcast(h)
     receipt = w3.eth.wait_for_transaction_receipt(h, timeout=180)
     if receipt.status != 1:
         raise RuntimeError(f"delivery tx {h} reverted (status {receipt.status}) -- not attesting")
@@ -128,41 +279,103 @@ def main() -> int:
 
         # Only *_pending payouts are ours. A payout that settled on-chain is already
         # *_claimed and must never be delivered a second time here.
-        for role, addr_field, amt_field, pending_field in (
-            ("asserter", "asserter", "payout_asserter", "asserter_pending"),
-            ("challenger", "challenger", "payout_challenger", "challenger_pending"),
-            ("protocol", "admin", "protocol_fee", "protocol_fee_pending"),
-        ):
-            if not a.get(pending_field):
-                continue
-            amt = int(a[amt_field])
+        for role in ("asserter", "challenger", "protocol"):
+            pending_field = PENDING_FIELD[role]
+            claimed_field = CLAIMED_FIELD[role]
+            amt = int(a[PAYOUT_FIELD[role]])
             if amt <= 0:
                 continue
-            key = f"{aid}:{role}"
-            if state.get(key, {}).get("confirmed"):
+
+            key = ledger_key(A, aid, role)
+            record = state.get(key, {})
+            pending = bool(a.get(pending_field))
+            claimed = bool(a.get(claimed_field))
+
+            # Recover a crash after durable contract success but before the local ledger
+            # was marked confirmed. Contract state wins over the cache.
+            if claimed and not pending:
+                tx_hash = record.get("tx")
+                if tx_hash and str(a.get("delivery_ref") or "").lower() == tx_hash.lower():
+                    record["confirmed"] = True
+                    record.setdefault("confirm_tx", record.get("confirm_tx_unverified"))
+                    record.pop("confirm_tx_unverified", None)
+                    state[key] = record
+                    save_state(state)
+                continue
+            if not pending:
                 continue
 
-            to = a[addr_field] if addr_field in a else params_admin(client, account, A)
+            recipient_field = RECIPIENT_FIELD[role]
+            to = a[recipient_field] if recipient_field else params_admin(client, account, A)
             print(f"{'[DRY] ' if dry_run else ''}{aid} {role} -> {to}: {amt/1e18:.6f} GEN")
             if dry_run:
                 continue
 
             # 1. deliver the real GEN, unless a previous run already did and only the
             #    on-chain attestation is missing.
-            record = state.get(key, {})
             tx_hash = record.get("tx")
             if not tx_hash:
-                tx_hash = send_native(relayer_client, relayer_account, to, amt)
-                state[key] = {"delivered": True, "tx": tx_hash, "amount": amt, "to": to}
+                def persist_broadcast(h):
+                    state[key] = {"delivered": False, "tx": h, "amount": amt, "to": to}
+                    save_state(state)
+
+                tx_hash = send_native(relayer_client, relayer_account, to, amt,
+                                      on_broadcast=persist_broadcast)
+                state[key]["delivered"] = True
                 save_state(state)
                 print(f"  delivered, tx {tx_hash}")
+
+            # Fresh and recovered deliveries use the same gate. No transaction reaches
+            # confirm_delivery() on the strength of send_native() or local JSON alone.
+            try:
+                verify_cached_delivery(client, account, relayer_client, A, aid, role,
+                                       tx_hash, to, amt, relayer_account.address)
+                print(f"  delivery {tx_hash} verified from chain")
+            except DeliveryUnverified as e:
+                print(f"  SKIPPED: {e}")
+                continue
+
+            prior_attest = state[key].get("confirm_tx_unverified")
+            if prior_attest:
+                status, _ = gen_tx_status(relayer_client, prior_attest)
+                if execution_outcome(status) != WILL_NOT_EXECUTE:
+                    print(f"  SKIPPED: prior confirm_delivery {prior_attest} is {status}; "
+                          "refusing a duplicate attestation")
+                    continue
 
             # 2. attest it on-chain so the contract marks the claim complete.
             ctx = relayer_client.write_contract(
                 address=A, function_name="confirm_delivery", args=[aid, role, tx_hash])
+            state[key]["confirm_tx_unverified"] = str(ctx)
+            submissions = state[key].setdefault("confirm_submissions", [])
+            if str(ctx) not in submissions:
+                submissions.append(str(ctx))
+            save_state(state)
             print(f"  confirm_delivery tx {ctx}")
+
+            # 3. poll and re-read durable state before recording success. Consensus
+            # status alone is not attestation success.
+            result = poll(relayer_client, ctx)
+            print(f"  -> {result}")
+            if result not in GOOD.values():
+                continue
+
+            a_fresh = raw_read(client, account, A, "get_assertion", [aid])
+            claimed = a_fresh.get(claimed_field)
+            pending = a_fresh.get(pending_field)
+            # str() not .get(default): the field can come back as None, and an
+            # AttributeError here would abort the run *after* the money moved.
+            delivery_ref = str(a_fresh.get("delivery_ref") or "")
+
+            if not claimed or pending or delivery_ref.lower() != tx_hash.lower():
+                print(f"  confirm_delivery landed but durable state is incomplete:")
+                print(f"    {claimed_field}={claimed}, {pending_field}={pending}, "
+                      f"delivery_ref={delivery_ref[:18]}...")
+                continue
+
             state[key]["confirmed"] = True
             state[key]["confirm_tx"] = str(ctx)
+            state[key].pop("confirm_tx_unverified", None)
             save_state(state)
             paid += 1
 
