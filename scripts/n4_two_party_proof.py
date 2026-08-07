@@ -148,15 +148,71 @@ def all_known_submissions(state: dict) -> list:
 def matching_assertions(client, account) -> list:
     """Find this proof's assertion by durable contract identity, never list position."""
     matches = []
-    ids = raw_read(client, account, CONTRACT, "list_assertions", [""])
+    try:
+        ids = raw_read(client, account, CONTRACT, "list_assertions", [""])
+    except Exception as exc:
+        raise AdoptionIndeterminate(f"list_assertions() failed during adoption scan: {exc}") from exc
     for aid in ids:
-        a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+        try:
+            a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+        except Exception as exc:
+            raise AdoptionIndeterminate(
+                f"get_assertion({aid}) failed during adoption scan: {exc}") from exc
         if (str(a.get("statement", "")).strip() == STATEMENT
                 and str(a.get("asserter", "")).lower() == ASSERTER.lower()
                 and not any(str(aid).lower().startswith(p.lower())
                             for p in BASELINE_ASSERTION_PREFIXES)):
             matches.append((aid, a))
     return matches
+
+
+class AdoptionRefused(Exception):
+    """The chain is readable but adoption would be ambiguous or unsafe."""
+
+
+class AdoptionIndeterminate(Exception):
+    """A required adoption read failed; never treat that as no assertion."""
+
+
+def adoption_preflight(client, account, state, requested_aid=None,
+                       allow_absent=False):
+    """Central gate for automatic and manual assertion adoption.
+
+    Adoption is valid only when exactly one assertion matches this proof and every prior
+    swear is either terminally incapable of execution or FINALIZED after the same fresh
+    scan. UNDETERMINED, unknown, and all in-flight statuses remain blockers.
+    """
+    statuses = []
+    for rec in all_known_submissions(state):
+        status, code = gen_tx_status(client, rec["gen_tx"])
+        statuses.append((rec, status, code, execution_outcome(status)))
+    try:
+        matches = matching_assertions(client, account)
+    except AdoptionIndeterminate:
+        raise
+    if not matches and allow_absent:
+        blockers = [x for x in statuses if x[3] != WILL_NOT_EXECUTE
+                    and x[1] != "FINALIZED"]
+        if blockers:
+            raise AdoptionRefused(
+                "no matching assertion is readable while prior submission(s) remain "
+                "unresolved; refusing to swear")
+        return None
+    if len(matches) != 1:
+        raise AdoptionRefused(
+            f"expected exactly one matching assertion, found {len(matches)}")
+    aid, assertion = matches[0]
+    if requested_aid is not None and aid.lower() != requested_aid.lower():
+        raise AdoptionRefused(
+            f"requested assertion {requested_aid} is not the sole matching assertion {aid}")
+    blockers = [x for x in statuses if x[3] != WILL_NOT_EXECUTE
+                and x[1] != "FINALIZED"]
+    if blockers:
+        details = ", ".join(f"{x[0]['gen_tx']}={x[1]}" for x in blockers)
+        raise AdoptionRefused(
+            "a matching assertion exists but another prior submission may still create "
+            f"a second assertion: {details}")
+    return aid, assertion
 
 
 def adopt_assertion(state: dict, aid: str, assertion: dict) -> str:
@@ -196,7 +252,37 @@ def adopt_assertion(state: dict, aid: str, assertion: dict) -> str:
     return "claim"
 
 
-def stage_submission_blockers(client, state: dict, stage: str) -> list:
+def stage_effect_state(stage: str, assertion: dict, delivery_tx=None) -> str:
+    """Classify the exact durable effect relevant to one retryable stage."""
+    status = assertion.get("status")
+    resolved = status in ("RESOLVED_TRUE", "RESOLVED_FALSE", "RESOLVED_UNRESOLVABLE")
+    if stage == "challenge":
+        return "NO_EFFECT" if status == "PENDING" else (
+            "EFFECT" if status == "CHALLENGED" or resolved else "INDETERMINATE")
+    if stage == "resolve":
+        return "NO_EFFECT" if status == "CHALLENGED" else (
+            "EFFECT" if resolved else "INDETERMINATE")
+    if stage == "claim":
+        if not resolved:
+            return "INDETERMINATE"
+        return "EFFECT" if (assertion.get("challenger_pending")
+                            or assertion.get("challenger_claimed")) else "NO_EFFECT"
+    if stage == "attest":
+        if not resolved:
+            return "INDETERMINATE"
+        pending = bool(assertion.get("challenger_pending"))
+        claimed = bool(assertion.get("challenger_claimed"))
+        if pending and not claimed:
+            return "NO_EFFECT"
+        ref = str(assertion.get("delivery_ref") or "")
+        if claimed and not pending and delivery_tx and ref.lower() == delivery_tx.lower():
+            return "EFFECT"
+        return "INDETERMINATE"
+    raise ValueError(f"unknown retry stage {stage!r}")
+
+
+def stage_submission_blockers(client, state: dict, stage: str,
+                              finalized_no_effect=False) -> list:
     """Return persisted submissions that are not proven unable to execute."""
     txs = list(state.get("submissions", {}).get(stage, []))
     legacy = state.get(f"{stage}_tx")
@@ -206,13 +292,23 @@ def stage_submission_blockers(client, state: dict, stage: str) -> list:
     for tx in txs:
         status, code = gen_tx_status(client, tx)
         outcome = execution_outcome(status)
+        # FINALIZED is retryable only when the caller has already re-read the exact
+        # pre-effect contract state for this stage. UNDETERMINED remains blocking.
+        if status == "FINALIZED" and finalized_no_effect:
+            continue
         if outcome != WILL_NOT_EXECUTE:
             blockers.append((tx, status, code, outcome))
     return blockers
 
 
-def refuse_stage_resubmit(client, state: dict, stage: str) -> bool:
-    blockers = stage_submission_blockers(client, state, stage)
+def refuse_stage_resubmit(client, state: dict, stage: str, assertion: dict,
+                          delivery_tx=None) -> bool:
+    durable = stage_effect_state(stage, assertion, delivery_tx)
+    if durable != "NO_EFFECT":
+        print(f"ERROR: {stage} durable effect is {durable}; refusing a retry")
+        return True
+    blockers = stage_submission_blockers(
+        client, state, stage, finalized_no_effect=True)
     if not blockers:
         return False
     print(f"ERROR: refusing a second {stage}; persisted submission(s) remain unresolved:")
@@ -342,18 +438,17 @@ def swear_stage() -> int:
 
     # A restart may have lost only local state while the stalled submission created an
     # assertion. Adopt that durable result before even considering another bonded call.
-    matches = matching_assertions(client, account)
-    if len(matches) == 1:
-        aid, a = matches[0]
+    try:
+        candidate = adoption_preflight(client, account, state, allow_absent=True)
+    except (AdoptionRefused, AdoptionIndeterminate) as exc:
+        print(f"ERROR: adoption/swear preflight failed: {exc}")
+        return 1
+    if candidate is not None:
+        aid, a = candidate
         next_stage = adopt_assertion(state, aid, a)
         print(f"existing matching assertion {aid} adopted; no swear sent")
         print(f"next stage: {next_stage}")
         return 0
-    if len(matches) > 1:
-        print(f"ERROR: {len(matches)} matching assertions already exist; refusing to swear")
-        for aid, _ in matches:
-            print(f"  {aid}")
-        return 1
 
     print(f"swearing: {STATEMENT!r}")
     print(f"asserter: {account.address}")
@@ -392,9 +487,9 @@ def swear_stage() -> int:
         print(f"The submission is RECORDED in {STATE.name} under 'submitted_swears'.")
         print()
         if outcome == WILL_NOT_EXECUTE:
-            print("This transaction is terminal and cannot create an assertion. Note that")
-            print("this does NOT mean the bond returned -- UNDETERMINED leaves it held by")
-            print("consensus. Reconcile the bond before treating the wallet as whole.")
+            print("This transaction is terminal and cannot create an assertion. That")
+            print("classification does not itself prove its bond returned; reconcile the")
+            print("wallet separately before treating its balance as whole.")
             print("A retry is only safe once 'reconcile' shows no other live submission.")
         else:
             print("This transaction may STILL execute and create an assertion. Do NOT")
@@ -405,18 +500,18 @@ def swear_stage() -> int:
             print("and adopt the resulting assertion instead of swearing again.")
         return 1
 
-    matches = matching_assertions(client, account)
-    if len(matches) == 1:
-        aid, a = matches[0]
+    try:
+        candidate = adoption_preflight(client, account, state)
+    except (AdoptionRefused, AdoptionIndeterminate) as exc:
+        print(f"ERROR: swear finalized but assertion adoption is unsafe: {exc}")
+        return 1
+    if candidate:
+        aid, a = candidate
         state["swear_tx"] = str(tx)
         next_stage = adopt_assertion(state, aid, a)
         print(f"assertion id: {aid}")
         print(f"next stage: {next_stage}")
         return 0
-    if len(matches) > 1:
-        print(f"ERROR: {len(matches)} matching assertions exist after this swear.")
-        print("Refusing to choose one; reconcile their transaction lineage manually.")
-        return 1
 
     # Consensus said GOOD but nothing is here. On Bradbury a transaction can finalize
     # with no GenVM execution at all, so this is a real and observed state -- not a
@@ -454,16 +549,13 @@ def adopt_stage() -> int:
         print(f"ERROR: {aid} is not present on {CONTRACT}")
         return 1
 
-    matches = matching_assertions(client, account)
-    if len(matches) > 1:
-        print(f"ERROR: {len(matches)} assertions match this statement and asserter:")
-        for i, _ in matches:
-            print(f"  {i}")
-        print("The stalled submissions produced more than one. Refusing to guess which")
-        print("belongs to this proof -- a proof that cannot name its transaction is void.")
+    try:
+        matched_aid, a = adoption_preflight(
+            client, account, state, requested_aid=aid)
+    except (AdoptionRefused, AdoptionIndeterminate) as exc:
+        print(f"ERROR: refusing adoption: {exc}")
         return 1
-
-    a = raw_read(client, account, CONTRACT, "get_assertion", [aid])
+    aid = matched_aid
     if str(a.get("statement", "")).strip() != STATEMENT:
         print(f"ERROR: statement mismatch: {a.get('statement')!r}")
         return 1
@@ -517,7 +609,7 @@ def challenge_stage() -> int:
         print(f"ERROR: challenger balance {gen(bal)} < 2*bond")
         return 1
 
-    if refuse_stage_resubmit(challenger_client, state, "challenge"):
+    if refuse_stage_resubmit(challenger_client, state, "challenge", a):
         return 1
 
     print(f"challenging assertion {aid}")
@@ -577,7 +669,7 @@ def resolve_stage() -> int:
         return 1
     state.setdefault("challenge_tx", "RECOVERED_FROM_DURABLE_ASSERTION_STATE")
     save_state(state)
-    if refuse_stage_resubmit(client, state, "resolve"):
+    if refuse_stage_resubmit(client, state, "resolve", a):
         return 1
 
     print(f"resolving {aid} (live web + consensus)")
@@ -655,7 +747,7 @@ def claim_stage() -> int:
         raise SystemExit("ERROR: set CHALLENGER_PRIVATE_KEY in .env")
     challenger_account = create_account(ckey)
     challenger_client = create_client(chain=testnet_bradbury, account=challenger_account)
-    if refuse_stage_resubmit(challenger_client, state, "claim"):
+    if refuse_stage_resubmit(challenger_client, state, "claim", a):
         return 1
 
     print(f"challenger claiming {aid}")
@@ -710,9 +802,14 @@ def deliver_stage() -> int:
     if account.address.lower() != ASSERTER.lower():
         print(f"ERROR: must run as asserter/relayer {ASSERTER}, got {account.address}")
         return 1
+    existing_delivery = state.get("delivery_tx")
     if a.get("challenger_claimed") and not a.get("challenger_pending"):
         ref = str(a.get("delivery_ref") or "")
         if ref:
+            if existing_delivery and existing_delivery.lower() != ref.lower():
+                print("ERROR: local delivery_tx conflicts with durable delivery_ref; "
+                      "refusing to choose a payout transaction")
+                return 1
             relayer_client = create_client(chain=testnet_bradbury, account=account)
             try:
                 verify_cached_delivery(
@@ -749,6 +846,23 @@ def deliver_stage() -> int:
     if to.lower() == account.address.lower():
         print("ERROR: recipient equals the relayer -- that is a self-transfer, not a proof")
         return 1
+
+    # A prior run may have promoted a delivery hash before dying. It is never a reason
+    # to enter the fresh-send branch: revalidate it against the still-pending payout,
+    # then resume at attestation. Any failed lookup is a closed failure, not permission
+    # to pay a second time.
+    if existing_delivery:
+        relayer_client = create_client(chain=testnet_bradbury, account=account)
+        try:
+            verify_cached_delivery(
+                client, account, relayer_client, CONTRACT, aid, "challenger",
+                existing_delivery, to, owed, ASSERTER,
+            )
+        except DeliveryUnverified as exc:
+            print(f"ERROR: existing delivery_tx cannot be revalidated: {exc}")
+            return 1
+        print(f"existing delivery {existing_delivery} revalidated; no second send")
+        return 0
 
     # A hash here with no `delivery_tx` is the crash-after-broadcast state: the transfer
     # was signed and sent, then the process died before the receipt confirmed it. The
@@ -890,7 +1004,7 @@ def attest_stage() -> int:
         print(f"ERROR: local state says already attested but durable state disagrees: "
               f"{state['attest_tx']}")
         return 1
-    if refuse_stage_resubmit(client, state, "attest"):
+    if refuse_stage_resubmit(client, state, "attest", a, delivery_tx=tx_hash):
         return 1
 
     expected_from_state = state.get("expected_payout")
@@ -946,16 +1060,6 @@ def attest_stage() -> int:
     print(f"  -> {result}")
     if result not in GOOD.values():
         print("Attestation submission remains recorded but is not durable success.")
-        return 1
-
-    w3 = client.w3
-    try:
-        attest_receipt = w3.eth.wait_for_transaction_receipt(atx, timeout=180)
-        if attest_receipt.status != 1:
-            print(f"ERROR: confirm_delivery reverted")
-            return 1
-    except Exception as exc:
-        print(f"ERROR: confirm_delivery receipt unavailable: {exc}")
         return 1
 
     for _ in range(5):
@@ -1059,6 +1163,10 @@ def verify_stage() -> int:
     print("\nTwo-party proof validation:")
     checks = {
         "asserter and challenger are distinct": ASSERTER.lower() != CHALLENGER.lower(),
+        "statement matches proof": str(a.get("statement", "")).strip() == STATEMENT,
+        "asserter matches proof": str(a.get("asserter", "")).lower() == ASSERTER.lower(),
+        "challenger matches proof": str(a.get("challenger", "")).lower() == CHALLENGER.lower(),
+        "status is exactly RESOLVED_FALSE": a.get("status") == "RESOLVED_FALSE",
         "label is FALSE (challenger wins)": a.get("label") == "FALSE",
         "challenger_claimed is True": a.get("challenger_claimed") is True,
         "challenger_pending is False": a.get("challenger_pending") is False,

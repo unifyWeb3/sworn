@@ -9,6 +9,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import n4_two_party_proof as n4  # noqa: E402
+import recover_n4 as recovery  # noqa: E402
 
 AID = "0xa41654eaa92481baabbdc13c216cc9e5dada99655f089dc8c9b5519fd0561bc5"
 TX = "0x4d55760e3b4bf12ff4a8413f1604d772b1825679d67d7b75001682de07c87980"
@@ -31,6 +32,10 @@ def assertion(status="PENDING", pending=False, claimed=False, delivery_ref=""):
 
 class Account:
     address = n4.ASSERTER
+
+
+class ChallengerAccount:
+    address = n4.CHALLENGER
 
 
 class Receipt:
@@ -87,6 +92,7 @@ def test_swear_adopts_discovered_assertion_without_write(monkeypatch, isolated_s
     a = assertion()
     monkeypatch.setattr(n4, "get_client", lambda: (client, Account()))
     monkeypatch.setattr(n4, "matching_assertions", lambda client, account: [(AID, a)])
+    monkeypatch.setattr(n4, "gen_tx_status", lambda client, tx: ("CANCELED", 8))
 
     assert n4.swear_stage() == 0
     saved = json.loads(isolated_state.read_text())
@@ -113,13 +119,37 @@ def test_finalized_submission_with_assertion_still_blocks_swear(monkeypatch,
     assert n4.swear_preflight(Client(), Account()) == 1
 
 
+def test_undetermined_blocks_resubmission(monkeypatch, isolated_state):
+    """UNDETERMINED may be appealed/re-evaluated and must remain a blocker."""
+    monkeypatch.setattr(n4, "gen_tx_status", lambda client, tx: ("UNDETERMINED", 6))
+    monkeypatch.setattr(n4, "matching_assertions", lambda client, account: [])
+    assert n4.swear_preflight(Client(), Account()) == 1
+
+
+def test_matching_assertion_plus_unresolved_submission_refuses_adoption(
+        monkeypatch, isolated_state):
+    """One visible assertion is still ambiguous while another swear can execute."""
+    client = Client()
+    a = assertion()
+    monkeypatch.setattr(n4, "get_client", lambda: (client, Account()))
+    monkeypatch.setattr(n4, "matching_assertions", lambda client, account: [(AID, a)])
+    monkeypatch.setattr(n4, "gen_tx_status", lambda client, tx: ("UNDETERMINED", 6))
+
+    assert n4.swear_stage() == 1
+    assert client.write_calls == []
+
+
 def test_challenge_restart_adopts_durable_state_without_key(monkeypatch, isolated_state):
     """A crash after challenge execution must not require a key or send a second bond."""
-    isolated_state.write_text(json.dumps({"assertion_id": AID}))
+    isolated_state.write_text(json.dumps({
+        "assertion_id": AID,
+        "submissions": {"challenge": [TX]},
+    }))
     client = Client()
     a = assertion(status="CHALLENGED")
     monkeypatch.setattr(n4, "get_client", lambda: (client, Account()))
     monkeypatch.setattr(n4, "raw_read", lambda *args: a)
+    monkeypatch.setattr(n4, "gen_tx_status", lambda client, tx: ("FINALIZED", 7))
     monkeypatch.delenv("CHALLENGER_PRIVATE_KEY", raising=False)
 
     assert n4.challenge_stage() == 0
@@ -153,6 +183,46 @@ def test_unverified_delivery_is_never_resent(monkeypatch, isolated_state):
     assert "delivery_tx" not in saved
 
 
+def test_existing_delivery_tx_prevents_second_send(monkeypatch, isolated_state):
+    """A promoted delivery is revalidated and can never fall into fresh-send code."""
+    isolated_state.write_text(json.dumps({
+        "assertion_id": AID,
+        "delivery_tx": TX,
+    }))
+    client = Client()
+    a = assertion(status="RESOLVED_FALSE", pending=True)
+    relayer = type("Relayer", (), {"send_raw_transaction": lambda *args: pytest.fail(
+        "must not send a second payout")})()
+    monkeypatch.setattr(n4, "get_client", lambda: (client, Account()))
+    monkeypatch.setattr(n4, "raw_read", lambda *args: a)
+    monkeypatch.setattr(n4, "create_client", lambda **kwargs: relayer)
+    monkeypatch.setattr(n4, "verify_cached_delivery", lambda *args, **kwargs: Receipt())
+
+    assert n4.deliver_stage() == 0
+    assert json.loads(isolated_state.read_text())["delivery_tx"] == TX
+
+
+def test_finalized_no_effect_permits_challenge_retry(monkeypatch, isolated_state):
+    """PENDING assertion + FINALIZED prior challenge proves that attempt had no effect."""
+    isolated_state.write_text(json.dumps({
+        "assertion_id": AID,
+        "submissions": {"challenge": [TX]},
+    }))
+    client = Client()
+    a = assertion(status="PENDING")
+    monkeypatch.setattr(n4, "get_client", lambda: (client, Account()))
+    monkeypatch.setattr(n4, "raw_read", lambda *args: a)
+    monkeypatch.setenv("CHALLENGER_PRIVATE_KEY", "0x01")
+    monkeypatch.setattr(n4, "create_account", lambda key: ChallengerAccount())
+    monkeypatch.setattr(n4, "create_client", lambda **kwargs: client)
+    monkeypatch.setattr(n4, "gen_tx_status", lambda client, tx: ("FINALIZED", 7))
+    monkeypatch.setattr(n4, "poll", lambda *args, **kwargs: "UNDETERMINED")
+
+    assert n4.challenge_stage() == 1
+    assert len(client.write_calls) == 1
+    assert client.write_calls[0]["function_name"] == "challenge"
+
+
 def test_attestation_success_requires_durable_readback(monkeypatch, isolated_state):
     """A mined confirm tx is not success while pending/claimed/ref remain unchanged."""
     isolated_state.write_text(json.dumps({
@@ -168,6 +238,8 @@ def test_attestation_success_requires_durable_readback(monkeypatch, isolated_sta
     monkeypatch.setattr(n4, "verify_cached_delivery", lambda *args, **kwargs: Receipt())
     monkeypatch.setattr(n4, "poll", lambda *args, **kwargs: "FINALIZED")
     monkeypatch.setattr(n4.time, "sleep", lambda seconds: None)
+    client.w3.eth.wait_for_transaction_receipt = lambda *args, **kwargs: pytest.fail(
+        "GenLayer transaction id must not be used for an EVM receipt lookup")
 
     assert n4.attest_stage() == 1
     saved = json.loads(isolated_state.read_text())
@@ -191,3 +263,41 @@ def test_verify_fails_when_l1_delivery_cannot_revalidate(monkeypatch, isolated_s
     )
 
     assert n4.verify_stage() == 1
+
+
+def test_verify_requires_exact_assertion_identity_and_status(monkeypatch, isolated_state):
+    """Valid payout evidence cannot complete N4 for the wrong assertion semantics."""
+    isolated_state.write_text(json.dumps({"assertion_id": AID, "delivery_tx": TX}))
+    client = Client()
+    a = assertion(status="RESOLVED_TRUE", claimed=True, delivery_ref=TX)
+    a["statement"] = "Different statement"
+    tx = type("Tx", (dict,), {"to": n4.CHALLENGER, "value": a["payout_challenger"]})(
+        {"from": n4.ASSERTER})
+    client.w3.eth.get_transaction = lambda tx_hash: tx
+    monkeypatch.setattr(n4, "get_client", lambda: (client, Account()))
+    monkeypatch.setattr(n4, "create_client", lambda **kwargs: client)
+    monkeypatch.setattr(n4, "raw_read", lambda *args: a)
+    monkeypatch.setattr(n4, "verify_cached_delivery", lambda *args, **kwargs: Receipt())
+
+    assert n4.verify_stage() == 1
+
+
+def test_partial_assertion_scan_is_indeterminate(monkeypatch, capsys):
+    """One failed get_assertion read must not become a false empty-match verdict."""
+    ids = [AID, "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+
+    def safe_read(client, account, fn, args):
+        if fn == "list_assertions":
+            return ids, None
+        if fn == "get_assertion" and args[0] == AID:
+            return assertion(), None
+        return None, "simulated per-assertion read failure"
+
+    monkeypatch.setattr(recovery, "safe_read", safe_read)
+    assert recovery.find_matching_assertions(object(), object()) is None
+
+    monkeypatch.setattr(recovery, "get_client", lambda: (object(), object()))
+    monkeypatch.setattr(recovery, "check_stalled_status", lambda client: [])
+    monkeypatch.setattr(recovery, "find_matching_assertions", lambda *args: None)
+    assert recovery.watch_mode(once=True) == 1
+    assert "INDETERMINATE" in capsys.readouterr().out

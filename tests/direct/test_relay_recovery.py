@@ -289,6 +289,16 @@ def test_send_native_persists_hash_before_receipt_wait():
     assert events[1] == ("wait", TX)
 
 
+def test_finalized_confirm_with_no_effect_can_retry():
+    """Fresh pending/unclaimed state proves a FINALIZED confirm had no effect."""
+    assert rp.confirm_retry_blocked("FINALIZED") is False
+
+
+def test_undetermined_confirm_still_blocks_retry():
+    """UNDETERMINED confirm_delivery may be re-evaluated and cannot be duplicated."""
+    assert rp.confirm_retry_blocked("UNDETERMINED") is True
+
+
 # --------------------------------------------------------------------------- #
 #  ledger key namespacing -- the other half of cross-deployment isolation      #
 # --------------------------------------------------------------------------- #

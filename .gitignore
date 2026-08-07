@@ -6,3 +6,4 @@ node_modules/
 .pytest_cache/
 .claude/
 scripts/.relay_state.json
+scripts/.n4_proof_state.json

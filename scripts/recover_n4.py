@@ -108,7 +108,7 @@ def find_matching_assertions(client, account) -> list:
             continue  # baseline assertion predating the proof
         a, err = safe_read(client, account, "get_assertion", [aid])
         if err or not a:
-            continue
+            return None  # partial scan is indeterminate, never an empty scan
         if (str(a.get("statement", "")).strip() == STATEMENT
                 and str(a.get("asserter", "")).lower() == MAIN.lower()):
             matches.append((aid, a))
@@ -130,7 +130,7 @@ def watch_mode(once=False) -> int:
 
         matches = find_matching_assertions(client, account)
         if matches is None:
-            print("  TRANSPORT FAILURE reading assertions; will retry")
+            print("  INDETERMINATE: assertion scan was incomplete; will retry")
             if once:
                 return 1
             time.sleep(30)
@@ -292,10 +292,14 @@ def main() -> int:
     # ---- 3. per-assertion detail ---------------------------------------
     print(f"\n{SEP}\n3. get_assertion() + dispute_summary() for each assertion\n{SEP}")
     records = {}
+    assertion_reads_ok = True
+    assertion_read_errors = []
     for i, aid in enumerate(ids):
         print(f"\n--- [{i}] {aid} ---")
         a, err = safe_read(client, account, "get_assertion", [aid])
         if err:
+            assertion_reads_ok = False
+            assertion_read_errors.append(f"get_assertion({aid}): {err}")
             print("  get_assertion UNAVAILABLE:", err)
         else:
             records[aid.lower()] = a
@@ -306,6 +310,9 @@ def main() -> int:
                 else:
                     print(f"  {k:<24}: {str(v)[:200]}")
         d, err = safe_read(client, account, "dispute_summary", [aid])
+        if err:
+            assertion_reads_ok = False
+            assertion_read_errors.append(f"dispute_summary({aid}): {err}")
         print("  dispute_summary:", f"UNAVAILABLE ({err})" if err else d)
 
     # ---- 4. the legacy assertion, in full ------------------------------
@@ -390,17 +397,25 @@ def main() -> int:
     # of this probe omitted a pre-existing assertion and reported it as the stalled
     # swear, which is a false positive that would have justified a wrong retry.
     matches = []
-    for aid in ids:
-        a = records.get(aid.lower())
-        if not a:
-            continue
-        stmt = str(a.get("statement", "")).strip()
-        asserter = str(a.get("asserter", ""))
-        if stmt == STALLED_STATEMENT and asserter.lower() == MAIN.lower():
-            matches.append((aid, a))
+    if assertion_reads_ok:
+        for aid in ids:
+            a = records.get(aid.lower())
+            if not a:
+                continue
+            stmt = str(a.get("statement", "")).strip()
+            asserter = str(a.get("asserter", ""))
+            if stmt == STALLED_STATEMENT and asserter.lower() == MAIN.lower():
+                matches.append((aid, a))
 
     grew = len(ids) - BASELINE_COUNT
-    if matches:
+    if not ids_ok or not assertion_reads_ok:
+        print("\n  INDETERMINATE: the assertion scan did not complete.")
+        if not ids_ok:
+            print("    list_assertions() failed")
+        for err in assertion_read_errors:
+            print(f"    {err}")
+        print("  Do not infer assertion absence, adoption safety, or retry clearance.")
+    elif matches:
         print(f"\n  FOUND {len(matches)} assertion(s) matching the stalled swear:")
         for aid, a in matches:
             print(f"\n    aid       : {aid}")
@@ -485,7 +500,7 @@ def main() -> int:
     # D takes precedence over B: a transport failure looks exactly like "absent" from
     # the outside, and mistaking one for the other is how a real payout gets attested
     # (or a phantom one does). Only a definitive null from a reachable node means absent.
-    transport_failed = (params is None or not ids_ok
+    transport_failed = (params is None or not ids_ok or not assertion_reads_ok
                         or (tx_err is not None and "not found" not in str(tx_err).lower())
                         or (rc_err is not None and "not found" not in str(rc_err).lower()))
     if transport_failed:
@@ -494,6 +509,8 @@ def main() -> int:
             reasons.append("params() read failed")
         if not ids_ok:
             reasons.append("list_assertions() read failed")
+        if not assertion_reads_ok:
+            reasons.append("one or more per-assertion reads failed")
         if tx_err is not None and "not found" not in str(tx_err).lower():
             reasons.append(f"tx lookup errored: {tx_err}")
         if rc_err is not None and "not found" not in str(rc_err).lower():
@@ -541,14 +558,15 @@ def main() -> int:
     # separate financial reconciliation and is deliberately not inferred here.
     blocking = [s for s in stalled
                 if s["outcome"] != WILL_NOT_EXECUTE
-                and not (ids_ok and not matches and s["current_status"] == "FINALIZED")]
+                and not (ids_ok and assertion_reads_ok and matches == []
+                         and s["current_status"] == "FINALIZED")]
     for s in stalled:
         print(f"\n  gen tx : {s['gen_tx']}")
         print(f"  evm tx : {s['evm_tx']}")
         print(f"  at submission : {s['observed_at_submission']}")
         print(f"  now           : {s['current_status']} (code {s['status_code']})")
         print(f"  retry-safety  : {s['outcome']}")
-        if ids_ok and not matches and s["current_status"] == "FINALIZED":
+        if ids_ok and assertion_reads_ok and matches == [] and s["current_status"] == "FINALIZED":
             print("                  -> finalized + no matching assertion on deployment;")
             print("                     cannot create one later (bond refund not proven)")
         elif s["outcome"] == MAY_STILL_EXECUTE:

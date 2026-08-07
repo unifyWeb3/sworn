@@ -26,24 +26,24 @@ BAD = {6: "UNDETERMINED", 8: "CANCELED", 12: "VALIDATORS_TIMEOUT", 13: "LEADER_T
 # Outcome of a submitted GenLayer transaction, for the ONE question a retry turns on:
 # can this submission still execute and create state?
 #
-# GOOD/BAD above answer a different question -- "did consensus decide?" -- and conflating
-# the two is what allowed three unrecorded `swear` submissions during the 2026-08-05
+# GOOD/BAD above are polling stop buckets, not execution-finality classes. Conflating
+# them with retry safety allowed three unrecorded `swear` submissions during the 2026-08-05
 # validator stall. FINALIZED is in GOOD, yet one of those finalized with no GenVM
-# execution at all; UNDETERMINED is in BAD, yet its bond is still held by consensus.
+# execution at all; UNDETERMINED is in BAD but remains unresolved and may be
+# appealed/re-evaluated, so it must never license a duplicate submission.
 # Neither status, on its own, licenses a resubmit.
 MAY_STILL_EXECUTE = "MAY_STILL_EXECUTE"  # not terminal; an assertion may yet appear
 WILL_NOT_EXECUTE = "WILL_NOT_EXECUTE"    # terminal AND cannot create state
 UNKNOWN_OUTCOME = "UNKNOWN_OUTCOME"      # unrecognised/unreachable -- treat as dangerous
 
-# Terminal and incapable of producing an assertion. UNDETERMINED is included because
-# consensus abandoned the transaction -- but see the bond caveat above: "will not
-# execute" is NOT "no funds are outstanding", and callers must not read it that way.
-_TERMINAL_NO_EXEC = {"UNDETERMINED", "CANCELED", "VALIDATORS_TIMEOUT", "LEADER_TIMEOUT"}
+# Terminal and incapable of producing state. UNDETERMINED is deliberately excluded:
+# official GenLayer semantics allow appeal/re-evaluation, so it remains unresolved.
+_TERMINAL_NO_EXEC = {"CANCELED", "VALIDATORS_TIMEOUT", "LEADER_TIMEOUT"}
 
 # Explicitly in-flight. Listed for documentation; anything unrecognised lands in
 # UNKNOWN_OUTCOME anyway, which is treated with the same caution.
 _IN_FLIGHT = {"PENDING", "PROPOSING", "COMMITTING", "REVEALING", "ACTIVATED",
-              "READYTOFINALIZE", "READY_TO_FINALIZE", "ACCEPTED"}
+              "READYTOFINALIZE", "READY_TO_FINALIZE", "ACCEPTED", "UNDETERMINED"}
 
 
 def gen_tx_status(client, tx):

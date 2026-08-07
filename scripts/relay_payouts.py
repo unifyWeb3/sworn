@@ -111,6 +111,16 @@ class DeliveryUnverified(Exception):
     """A cached delivery could not be proven against chain. Never attest past this."""
 
 
+def confirm_retry_blocked(status: str) -> bool:
+    """Whether a prior confirm_delivery still blocks another attestation attempt.
+
+    The caller invokes this only after durable state was freshly proven pending and
+    unclaimed. Under that condition FINALIZED means no effect; UNDETERMINED and every
+    unknown/in-flight status remain blocking.
+    """
+    return status != "FINALIZED" and execution_outcome(status) != WILL_NOT_EXECUTE
+
+
 def verify_cached_delivery(client, account, relayer_client, contract, aid, role,
                            tx_hash, expected_to, expected_amount, relayer_address,
                            expected_state="pending"):
@@ -338,7 +348,13 @@ def main() -> int:
             prior_attest = state[key].get("confirm_tx_unverified")
             if prior_attest:
                 status, _ = gen_tx_status(relayer_client, prior_attest)
-                if execution_outcome(status) != WILL_NOT_EXECUTE:
+                # The assertion was freshly read above as pending=True/claimed=False.
+                # Therefore a FINALIZED prior confirm had no durable effect and may be
+                # retried. UNDETERMINED/unknown/in-flight remain blocking.
+                if status == "FINALIZED":
+                    print(f"  prior confirm_delivery {prior_attest} finalized with no "
+                          "durable effect; permitting one retry")
+                elif confirm_retry_blocked(status):
                     print(f"  SKIPPED: prior confirm_delivery {prior_attest} is {status}; "
                           "refusing a duplicate attestation")
                     continue
